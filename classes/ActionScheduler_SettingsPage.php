@@ -1,0 +1,576 @@
+<?php
+
+/**
+ * Class ActionScheduler_SettingsPage
+ *
+ * Admin screen for ActionScheduler_Settings, plus an optional live visualization of the queue.
+ *
+ * Experimental: see the experiment/settings-visualizer branch.
+ *
+ * @codeCoverageIgnore
+ */
+class ActionScheduler_SettingsPage {
+
+	/**
+	 * Menu slug of the settings page.
+	 */
+	const PAGE_SLUG = 'action-scheduler-settings';
+
+	/**
+	 * Settings API option group.
+	 */
+	const OPTION_GROUP = 'action_scheduler_settings_group';
+
+	/**
+	 * AJAX action used by the visualizer.
+	 */
+	const AJAX_ACTION = 'action_scheduler_visualizer_snapshot';
+
+	/**
+	 * Instance.
+	 *
+	 * @var null|self
+	 */
+	private static $instance = null;
+
+	/**
+	 * Settings.
+	 *
+	 * @var ActionScheduler_Settings
+	 */
+	private $settings;
+
+	/**
+	 * Get instance.
+	 *
+	 * @return ActionScheduler_SettingsPage
+	 */
+	public static function instance() {
+		if ( null === self::$instance ) {
+			self::$instance = new self();
+		}
+
+		return self::$instance;
+	}
+
+	/**
+	 * Setup hooks.
+	 *
+	 * @param ActionScheduler_Settings $settings Settings object.
+	 */
+	public function init( ActionScheduler_Settings $settings ) {
+		$this->settings = $settings;
+
+		add_action( 'admin_menu', array( $this, 'register_page' ) );
+		add_action( 'admin_init', array( $this, 'register_setting' ) );
+		add_action( 'admin_head', array( $this, 'hide_menu_item' ) );
+		add_filter( 'submenu_file', array( $this, 'highlight_parent_menu_item' ) );
+		add_action( 'wp_ajax_' . self::AJAX_ACTION, array( $this, 'ajax_snapshot' ) );
+	}
+
+	/**
+	 * URL of the settings page.
+	 *
+	 * @return string
+	 */
+	public static function get_url() {
+		return add_query_arg( 'page', self::PAGE_SLUG, admin_url( 'tools.php' ) );
+	}
+
+	/**
+	 * Register the (hidden) settings page under Tools.
+	 */
+	public function register_page() {
+		add_submenu_page(
+			'tools.php',
+			__( 'Scheduled Action Settings', 'action-scheduler' ),
+			__( 'Scheduled Action Settings', 'action-scheduler' ),
+			'manage_options',
+			self::PAGE_SLUG,
+			array( $this, 'render_page' )
+		);
+	}
+
+	/**
+	 * Remove the page from the Tools submenu. This has to happen after access checks (which depend on the submenu
+	 * entry existing), but before the menu is rendered.
+	 */
+	public function hide_menu_item() {
+		remove_submenu_page( 'tools.php', self::PAGE_SLUG );
+	}
+
+	/**
+	 * Keep Tools > Scheduled Actions highlighted while viewing the settings page.
+	 *
+	 * @param string|null $submenu_file Current submenu file.
+	 * @return string|null
+	 */
+	public function highlight_parent_menu_item( $submenu_file ) {
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return self::PAGE_SLUG === $page ? 'action-scheduler' : $submenu_file;
+	}
+
+	/**
+	 * Register the option with the Settings API, so that options.php will save it.
+	 */
+	public function register_setting() {
+		register_setting(
+			self::OPTION_GROUP,
+			ActionScheduler_Settings::OPTION_NAME,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( $this->settings, 'sanitize' ),
+				'show_in_rest'      => false,
+			)
+		);
+	}
+
+	/**
+	 * Render the settings page.
+	 */
+	public function render_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$settings = $this->settings->get_all();
+		$baseline = $this->settings->get_baseline_values();
+		$name     = ActionScheduler_Settings::OPTION_NAME;
+
+		$this->print_styles();
+		?>
+		<div class="wrap as-settings">
+			<h1 class="wp-heading-inline"><?php esc_html_e( 'Scheduled Action Settings', 'action-scheduler' ); ?></h1>
+			<a class="page-title-action" href="<?php echo esc_url( add_query_arg( 'page', 'action-scheduler', admin_url( 'tools.php' ) ) ); ?>">
+				<?php esc_html_e( 'Back to Scheduled Actions', 'action-scheduler' ); ?>
+			</a>
+			<hr class="wp-header-end">
+
+			<?php settings_errors(); ?>
+
+			<form method="post" action="options.php" id="as-settings-form" class="<?php echo $settings['enabled'] ? '' : 'as-overrides-off'; ?>">
+				<?php settings_fields( self::OPTION_GROUP ); ?>
+
+				<p class="as-settings-master">
+					<label>
+						<input type="checkbox" id="as-settings-enabled" name="<?php echo esc_attr( $name ); ?>[enabled]" value="1" <?php checked( $settings['enabled'] ); ?>>
+						<strong><?php esc_html_e( 'Apply these overrides', 'action-scheduler' ); ?></strong>
+					</label>
+					<br>
+					<span class="description">
+						<?php
+						printf(
+							/* translators: %d: filter priority. */
+							esc_html__( 'When enabled, each value below is enforced via its filter hook at priority %d. When disabled, Action Scheduler behaves as if this screen did not exist.', 'action-scheduler' ),
+							(int) ActionScheduler_Settings::FILTER_PRIORITY
+						);
+						?>
+					</span>
+				</p>
+
+				<table class="form-table as-settings-fields" role="presentation">
+					<?php
+					$this->number_row(
+						'concurrent_batches',
+						__( 'Concurrent queue runners', 'action-scheduler' ),
+						$settings,
+						$baseline,
+						1,
+						50,
+						'',
+						'action_scheduler_queue_runner_concurrent_batches',
+						__( 'Maximum number of batches (claims) that may be processed at the same time.', 'action-scheduler' )
+					);
+					$this->number_row(
+						'batch_size',
+						__( 'Batch size', 'action-scheduler' ),
+						$settings,
+						$baseline,
+						1,
+						1000,
+						__( 'actions', 'action-scheduler' ),
+						'action_scheduler_queue_runner_batch_size',
+						__( 'Number of actions each queue runner claims at a time.', 'action-scheduler' )
+					);
+					?>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Async request runner', 'action-scheduler' ); ?></th>
+						<td>
+							<label>
+								<input type="checkbox" name="<?php echo esc_attr( $name ); ?>[async_runner]" value="1" <?php checked( $settings['async_runner'] ); ?>>
+								<?php esc_html_e( 'Allow queue runners to be started via loopback (async) requests', 'action-scheduler' ); ?>
+							</label>
+							<p class="description">
+								<?php esc_html_e( 'If disabled, queues are only processed via WP Cron (or WP CLI).', 'action-scheduler' ); ?>
+								<code>action_scheduler_allow_async_request_runner</code>
+							</p>
+						</td>
+					</tr>
+					<?php
+					$this->number_row(
+						'retention_period',
+						__( 'Retention period', 'action-scheduler' ),
+						$settings,
+						$baseline,
+						0,
+						3650,
+						__( 'days', 'action-scheduler' ),
+						'action_scheduler_retention_period',
+						__( 'Completed and canceled actions older than this are deleted.', 'action-scheduler' )
+					);
+					$this->number_row(
+						'retention_period_failed',
+						__( 'Retention period (failed actions)', 'action-scheduler' ),
+						$settings,
+						$baseline,
+						0,
+						3650,
+						__( 'days', 'action-scheduler' ),
+						'action_scheduler_retention_period_for_failed',
+						__( 'Failed actions older than this are deleted.', 'action-scheduler' )
+					);
+					?>
+				</table>
+
+				<?php submit_button(); ?>
+			</form>
+
+			<?php $this->render_visualizer(); ?>
+		</div>
+		<?php
+		$this->print_script();
+	}
+
+	/**
+	 * Render a numeric settings row.
+	 *
+	 * @param string $key         Setting key.
+	 * @param string $label       Field label.
+	 * @param array  $settings    Current settings.
+	 * @param array  $baseline    Values in effect without our overrides.
+	 * @param int    $min         Minimum value.
+	 * @param int    $max         Maximum value.
+	 * @param string $unit        Unit label.
+	 * @param string $hook        Filter hook used to apply the value.
+	 * @param string $description Field description.
+	 */
+	private function number_row( $key, $label, $settings, $baseline, $min, $max, $unit, $hook, $description ) {
+		$id = 'as-setting-' . $key;
+		?>
+		<tr>
+			<th scope="row"><label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?></label></th>
+			<td>
+				<input type="number" class="small-text" id="<?php echo esc_attr( $id ); ?>"
+					name="<?php echo esc_attr( ActionScheduler_Settings::OPTION_NAME . '[' . $key . ']' ); ?>"
+					value="<?php echo esc_attr( $settings[ $key ] ); ?>"
+					min="<?php echo esc_attr( $min ); ?>" max="<?php echo esc_attr( $max ); ?>" step="1">
+				<?php echo esc_html( $unit ); ?>
+				<p class="description">
+					<?php echo esc_html( $description ); ?>
+					<code><?php echo esc_html( $hook ); ?></code>
+					<br>
+					<?php
+					printf(
+						/* translators: %s: value in effect if overrides are disabled. */
+						esc_html__( 'Without overrides: %s', 'action-scheduler' ),
+						'<strong>' . esc_html( $baseline[ $key ] ) . '</strong>'
+					);
+					?>
+				</p>
+			</td>
+		</tr>
+		<?php
+	}
+
+	/**
+	 * Render the visualizer panel. It is inert until switched on by the user (state is remembered per browser).
+	 */
+	private function render_visualizer() {
+		?>
+		<div class="as-vis" id="as-vis" data-state="off">
+			<div class="as-vis-head">
+				<h2><?php esc_html_e( 'Live queue visualization', 'action-scheduler' ); ?></h2>
+				<label class="as-vis-toggle">
+					<input type="checkbox" id="as-vis-toggle">
+					<?php esc_html_e( 'Enable', 'action-scheduler' ); ?>
+				</label>
+				<span class="as-vis-status" id="as-vis-status" aria-live="polite"></span>
+			</div>
+			<p class="description as-vis-off-note">
+				<?php esc_html_e( 'Off by default: when enabled, this panel queries the database every few seconds (never more often than every 2 seconds, and less often if responses are slow).', 'action-scheduler' ); ?>
+			</p>
+			<div class="as-vis-body" id="as-vis-body" hidden>
+				<div class="as-vis-stats" id="as-vis-stats"></div>
+				<div class="as-vis-flow">
+					<section class="as-vis-pool as-vis-future">
+						<h3><?php esc_html_e( 'Future', 'action-scheduler' ); ?> <span class="as-vis-count" data-k="future"></span></h3>
+						<p class="as-vis-sub"><?php esc_html_e( 'Pending, not yet due', 'action-scheduler' ); ?></p>
+						<ol class="as-vis-buckets" id="as-vis-buckets"></ol>
+					</section>
+					<div class="as-vis-arrow" aria-hidden="true">&rarr;</div>
+					<section class="as-vis-pool as-vis-due">
+						<h3><?php esc_html_e( 'Needs processing', 'action-scheduler' ); ?> <span class="as-vis-count" data-k="due"></span></h3>
+						<p class="as-vis-sub"><?php esc_html_e( 'Due, waiting to be claimed', 'action-scheduler' ); ?></p>
+						<div class="as-vis-dots" id="as-vis-due-dots"></div>
+						<p class="as-vis-sub" id="as-vis-oldest"></p>
+					</section>
+					<div class="as-vis-arrow" aria-hidden="true">&rarr;</div>
+					<section class="as-vis-runners">
+						<h3><?php esc_html_e( 'Queue runners', 'action-scheduler' ); ?> <span class="as-vis-count" id="as-vis-runner-count"></span></h3>
+						<p class="as-vis-sub"><?php esc_html_e( 'One lane per allowed concurrent batch; each active lane is a claim', 'action-scheduler' ); ?></p>
+						<div id="as-vis-lanes"></div>
+						<ul class="as-vis-legend">
+							<li><i class="seg-complete"></i><?php esc_html_e( 'Complete', 'action-scheduler' ); ?></li>
+							<li><i class="seg-failed"></i><?php esc_html_e( 'Failed', 'action-scheduler' ); ?></li>
+							<li><i class="seg-running"></i><?php esc_html_e( 'Running', 'action-scheduler' ); ?></li>
+							<li><i class="seg-pending"></i><?php esc_html_e( 'Claimed, waiting', 'action-scheduler' ); ?></li>
+						</ul>
+					</section>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * AJAX: return a snapshot of the queue.
+	 */
+	public function ajax_snapshot() {
+		check_ajax_referer( self::AJAX_ACTION );
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Sorry, you are not allowed to do that.', 'action-scheduler' ) ), 403 );
+		}
+
+		$store = ActionScheduler::store();
+		if ( ! ( $store instanceof ActionScheduler_DBStore ) && ! ( $store instanceof ActionScheduler_HybridStore ) ) {
+			wp_send_json_error( array( 'message' => __( 'The visualizer requires the custom tables data store.', 'action-scheduler' ) ) );
+		}
+
+		$start    = microtime( true );
+		$snapshot = $this->get_snapshot();
+
+		$snapshot['query_ms'] = (int) round( ( microtime( true ) - $start ) * 1000 );
+		wp_send_json_success( $snapshot );
+	}
+
+	/**
+	 * Build a snapshot of the queue: the pools of unclaimed pending actions, and the state of each active claim.
+	 *
+	 * @return array
+	 */
+	private function get_snapshot() {
+		global $wpdb;
+
+		$now     = time();
+		$fmt     = 'Y-m-d H:i:s';
+		$now_sql = gmdate( $fmt, $now );
+
+		// Unclaimed pending actions: due vs future, with the future split into buckets by how soon they are due.
+		$buckets = array(
+			'1m'  => MINUTE_IN_SECONDS,
+			'10m' => 10 * MINUTE_IN_SECONDS,
+			'1h'  => HOUR_IN_SECONDS,
+			'1d'  => DAY_IN_SECONDS,
+			'7d'  => WEEK_IN_SECONDS,
+		);
+
+		$select = array(
+			'SUM( scheduled_date_gmt <= %s ) AS due',
+			'MIN( CASE WHEN scheduled_date_gmt <= %s THEN scheduled_date_gmt END ) AS oldest_due',
+			'SUM( scheduled_date_gmt > %s ) AS future',
+		);
+		$params = array( $now_sql, $now_sql, $now_sql );
+		$lower  = $now_sql;
+		foreach ( $buckets as $key => $seconds ) {
+			$upper    = gmdate( $fmt, $now + $seconds );
+			$select[] = "SUM( scheduled_date_gmt > %s AND scheduled_date_gmt <= %s ) AS b_{$key}";
+			$params[] = $lower;
+			$params[] = $upper;
+			$lower    = $upper;
+		}
+		$select[] = 'SUM( scheduled_date_gmt > %s ) AS b_later';
+		$params[] = $lower;
+		$params[] = ActionScheduler_Store::STATUS_PENDING;
+
+		$sql  = 'SELECT ' . implode( ', ', $select ) . " FROM {$wpdb->actionscheduler_actions} WHERE claim_id = 0 AND status = %s";
+		$pool = $wpdb->get_row( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+		$pool = is_array( $pool ) ? $pool : array();
+
+		$future_buckets = array();
+		foreach ( array_merge( array_keys( $buckets ), array( 'later' ) ) as $key ) {
+			$future_buckets[] = array(
+				'key'   => $key,
+				'count' => isset( $pool[ 'b_' . $key ] ) ? (int) $pool[ 'b_' . $key ] : 0,
+			);
+		}
+
+		// Active claims: those still holding pending or in-progress actions.
+		$claim_ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"SELECT DISTINCT claim_id FROM {$wpdb->actionscheduler_actions} WHERE claim_id != 0 AND status IN ( %s, %s )",
+				ActionScheduler_Store::STATUS_PENDING,
+				ActionScheduler_Store::STATUS_RUNNING
+			)
+		);
+		$claim_ids = array_map( 'intval', $claim_ids );
+		$claims    = array();
+
+		if ( ! empty( $claim_ids ) ) {
+			$id_list = implode( ',', $claim_ids ); // Integers only, safe to interpolate.
+
+			foreach ( $claim_ids as $id ) {
+				$claims[ $id ] = array(
+					'id'      => $id,
+					'created' => null,
+					'age'     => null,
+					'counts'  => array(
+						'complete' => 0,
+						'failed'   => 0,
+						'running'  => 0,
+						'pending'  => 0,
+						'canceled' => 0,
+					),
+					'running' => array(),
+				);
+			}
+
+			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+			$created = $wpdb->get_results( "SELECT claim_id, date_created_gmt FROM {$wpdb->actionscheduler_claims} WHERE claim_id IN ( {$id_list} )", ARRAY_A );
+			$counts  = $wpdb->get_results( "SELECT claim_id, status, COUNT(*) AS n FROM {$wpdb->actionscheduler_actions} WHERE claim_id IN ( {$id_list} ) GROUP BY claim_id, status", ARRAY_A );
+			$running = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT claim_id, action_id, hook FROM {$wpdb->actionscheduler_actions} WHERE claim_id IN ( {$id_list} ) AND status = %s",
+					ActionScheduler_Store::STATUS_RUNNING
+				),
+				ARRAY_A
+			);
+			// phpcs:enable
+
+			$status_map = array(
+				ActionScheduler_Store::STATUS_COMPLETE => 'complete',
+				ActionScheduler_Store::STATUS_FAILED   => 'failed',
+				ActionScheduler_Store::STATUS_RUNNING  => 'running',
+				ActionScheduler_Store::STATUS_PENDING  => 'pending',
+				ActionScheduler_Store::STATUS_CANCELED => 'canceled',
+			);
+
+			foreach ( (array) $created as $row ) {
+				$id = (int) $row['claim_id'];
+				if ( isset( $claims[ $id ] ) ) {
+					$ts                       = strtotime( $row['date_created_gmt'] . ' UTC' );
+					$claims[ $id ]['created'] = $row['date_created_gmt'];
+					$claims[ $id ]['age']     = false === $ts ? null : max( 0, $now - $ts );
+				}
+			}
+
+			foreach ( (array) $counts as $row ) {
+				$id = (int) $row['claim_id'];
+				if ( isset( $claims[ $id ], $status_map[ $row['status'] ] ) ) {
+					$claims[ $id ]['counts'][ $status_map[ $row['status'] ] ] = (int) $row['n'];
+				}
+			}
+
+			foreach ( (array) $running as $row ) {
+				$id = (int) $row['claim_id'];
+				if ( isset( $claims[ $id ] ) ) {
+					$claims[ $id ]['running'][] = array(
+						'action_id' => (int) $row['action_id'],
+						'hook'      => $row['hook'],
+					);
+				}
+			}
+
+			// Oldest claims first, so lanes are reasonably stable between polls.
+			usort(
+				$claims,
+				function ( $a, $b ) {
+					return $a['id'] - $b['id'];
+				}
+			);
+		}
+
+		$oldest_due_age = null;
+		if ( ! empty( $pool['oldest_due'] ) ) {
+			$ts             = strtotime( $pool['oldest_due'] . ' UTC' );
+			$oldest_due_age = false === $ts ? null : max( 0, $now - $ts );
+		}
+
+		$runner = ActionScheduler::runner();
+
+		return array(
+			'time'     => $now,
+			'settings' => array(
+				'overrides'          => (bool) $this->settings->get( 'enabled' ),
+				'concurrent_batches' => (int) $runner->get_allowed_concurrent_batches(),
+				'batch_size'         => (int) apply_filters( 'action_scheduler_queue_runner_batch_size', 25 ), // phpcs:ignore WooCommerce.Commenting.CommentHooks.MissingHookComment -- Documented where Action Scheduler applies it.
+				'async_runner'       => $this->settings->get( 'enabled' ) ? (bool) $this->settings->get( 'async_runner' ) : null,
+			),
+			'pool'     => array(
+				'due'            => isset( $pool['due'] ) ? (int) $pool['due'] : 0,
+				'future'         => isset( $pool['future'] ) ? (int) $pool['future'] : 0,
+				'oldest_due_age' => $oldest_due_age,
+				'future_buckets' => $future_buckets,
+			),
+			'claims'   => array_values( $claims ),
+		);
+	}
+
+	/**
+	 * Print page styles.
+	 */
+	private function print_styles() {
+		$css = file_get_contents( ActionScheduler::plugin_path( 'assets/settings-visualizer.css' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( false !== $css ) {
+			echo '<style id="action-scheduler-settings-css">' . wp_strip_all_tags( $css ) . '</style>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		}
+	}
+
+	/**
+	 * Print page script.
+	 *
+	 * Printed inline rather than registered, as registering a script handle would create a new public contract.
+	 */
+	private function print_script() {
+		$js = file_get_contents( ActionScheduler::plugin_path( 'assets/settings-visualizer.js' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( false === $js ) {
+			return;
+		}
+
+		$config = array(
+			'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+			'action'  => self::AJAX_ACTION,
+			'nonce'   => wp_create_nonce( self::AJAX_ACTION ),
+			'minPoll' => 2000,
+			'i18n'    => array(
+				/* translators: 1: poll interval in seconds, 2: response time in ms, 3: query time in ms. */
+				'polling'   => __( 'Polling every %1$ss · last response %2$sms (query %3$sms)', 'action-scheduler' ),
+				/* translators: 1: error message, 2: retry delay in seconds. */
+				'error'     => __( 'Error: %1$s · retrying in %2$ss', 'action-scheduler' ),
+				'paused'    => __( 'Paused while tab is hidden', 'action-scheduler' ),
+				'idle'      => __( 'Idle slot', 'action-scheduler' ),
+				'overLimit' => __( 'Over limit', 'action-scheduler' ),
+				/* translators: %s: claim ID. */
+				'claim'     => __( 'Claim #%s', 'action-scheduler' ),
+				/* translators: %s: human readable duration. */
+				'oldest'    => __( 'Oldest has been waiting %s', 'action-scheduler' ),
+				'none'      => __( 'Nothing waiting', 'action-scheduler' ),
+				/* translators: 1: active runner count, 2: allowed runner count. */
+				'runners'   => __( '%1$s active / %2$s allowed', 'action-scheduler' ),
+				'statAllow' => __( 'Allowed runners', 'action-scheduler' ),
+				'statAct'   => __( 'Active runners', 'action-scheduler' ),
+				'statBatch' => __( 'Batch size', 'action-scheduler' ),
+				'statAsync' => __( 'Async runner', 'action-scheduler' ),
+				'statOver'  => __( 'Overrides', 'action-scheduler' ),
+				'on'        => __( 'On', 'action-scheduler' ),
+				'off'       => __( 'Off', 'action-scheduler' ),
+				'default'   => __( 'Default', 'action-scheduler' ),
+			),
+		);
+
+		wp_print_inline_script_tag(
+			'window.asSettingsVisualizer = ' . wp_json_encode( $config ) . ";\n" . $js,
+			array( 'id' => 'action-scheduler-settings-js' )
+		);
+	}
+}

@@ -16,11 +16,53 @@
 	border: 1px solid var(--as-border);
 	border-left: 4px solid var(--as-running);
 	padding: 12px 16px;
-	max-width: 960px;
+	max-width: 1200px;
+	box-sizing: border-box;
 }
 
 #as-settings-form.as-overrides-off .as-settings-fields {
 	opacity: 0.55;
+}
+
+/* Settings grid: up to three controls per row. */
+
+.as-settings-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+	gap: 16px;
+	max-width: 1200px;
+	margin: 16px 0;
+}
+
+@media (min-width: 1100px) {
+	.as-settings-fields {
+		grid-template-columns: repeat(3, 1fr);
+	}
+}
+
+.as-setting {
+	background: #fff;
+	border: 1px solid var(--as-border);
+	border-radius: 4px;
+	padding: 12px 16px;
+	min-width: 0;
+}
+
+.as-setting-label {
+	font-weight: 600;
+	font-size: 14px;
+	margin-bottom: 8px;
+}
+
+.as-setting-control .description {
+	margin-top: 8px;
+}
+
+.as-setting-control code {
+	display: inline-block;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	font-size: 11px;
 }
 
 /* Visualizer panel */
@@ -86,7 +128,7 @@
 	display: grid;
 	grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr) auto minmax(300px, 2fr);
 	gap: 12px;
-	align-items: start;
+	align-items: stretch;
 }
 
 @media (max-width: 1100px) {
@@ -109,8 +151,16 @@
 .as-vis-flow section {
 	border: 1px solid var(--as-border);
 	border-radius: 4px;
-	padding: 10px 12px;
+	padding: 14px 16px;
 	min-width: 0;
+	min-height: 420px;
+	box-sizing: border-box;
+}
+
+@media (max-width: 1100px) {
+	.as-vis-flow section {
+		min-height: 0;
+	}
 }
 
 .as-vis-flow h3 {
@@ -154,12 +204,12 @@
 	grid-template-columns: 52px 1fr 56px;
 	align-items: center;
 	gap: 6px;
-	margin: 3px 0;
-	font-size: 12px;
+	margin: 12px 0;
+	font-size: 13px;
 }
 
 .as-vis-bar {
-	height: 10px;
+	height: 15px;
 	background: #f0f0f1;
 	border-radius: 2px;
 	overflow: hidden;
@@ -182,15 +232,15 @@
 .as-vis-dots {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 3px;
-	min-height: 20px;
-	max-height: 140px;
+	gap: 4px;
+	min-height: 30px;
+	max-height: 300px;
 	overflow: hidden;
 }
 
 .as-vis-dots i {
-	width: 8px;
-	height: 8px;
+	width: 10px;
+	height: 10px;
 	border-radius: 50%;
 	background: var(--as-due);
 }
@@ -208,7 +258,7 @@
 	grid-template-columns: 110px 1fr;
 	gap: 8px;
 	align-items: center;
-	padding: 6px 0;
+	padding: 12px 0;
 	border-bottom: 1px dashed var(--as-border);
 }
 
@@ -237,8 +287,8 @@
 
 .as-vis-track {
 	display: flex;
-	height: 18px;
-	border-radius: 3px;
+	height: 27px;
+	border-radius: 4px;
 	overflow: hidden;
 	background: #f0f0f1;
 }

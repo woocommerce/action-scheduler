@@ -432,6 +432,7 @@ class ActionScheduler_SettingsPage {
 						'canceled' => 0,
 					),
 					'running' => array(),
+					'context' => null,
 				);
 			}
 
@@ -481,6 +482,12 @@ class ActionScheduler_SettingsPage {
 				}
 			}
 
+			foreach ( $this->get_claim_contexts( $id_list ) as $id => $context ) {
+				if ( isset( $claims[ $id ] ) ) {
+					$claims[ $id ]['context'] = $context;
+				}
+			}
+
 			// Oldest claims first, so lanes are reasonably stable between polls.
 			usort(
 				$claims,
@@ -517,6 +524,69 @@ class ActionScheduler_SettingsPage {
 	}
 
 	/**
+	 * Determine the context (WP Cron, WP CLI, Async Request, etc) in which each claim is being processed.
+	 *
+	 * This is taken from the most recent "action started via %s" log entry among the claim's actions that have
+	 * already been started. Pending actions are ignored, because they may have been released by an earlier claim.
+	 * Claims that have not yet started an action have no context.
+	 *
+	 * @param string $id_list Comma-separated list of claim IDs (integers only).
+	 * @return array Claim ID => context string.
+	 */
+	private function get_claim_contexts( $id_list ) {
+		global $wpdb;
+
+		if ( ! ( ActionScheduler::logger() instanceof ActionScheduler_DBLogger ) ) {
+			return array();
+		}
+
+		// The message is translatable, so match both the current locale and English.
+		$formats = array_unique(
+			array(
+				/* translators: %s: context */
+				__( 'action started via %s', 'action-scheduler' ),
+				'action started via %s',
+			)
+		);
+
+		$likes  = array();
+		$params = array( ActionScheduler_Store::STATUS_PENDING );
+		foreach ( $formats as $format ) {
+			$likes[]  = 'l.message LIKE %s';
+			$params[] = implode( '%', array_map( array( $wpdb, 'esc_like' ), explode( '%s', $format ) ) );
+		}
+
+		$sql = "SELECT a.claim_id, l.message
+			FROM {$wpdb->actionscheduler_logs} l
+			INNER JOIN {$wpdb->actionscheduler_actions} a ON a.action_id = l.action_id
+			WHERE a.claim_id IN ( {$id_list} ) AND a.status != %s AND ( " . implode( ' OR ', $likes ) . ' )
+			ORDER BY l.log_id DESC';
+
+		$rows     = $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+		$contexts = array();
+
+		foreach ( (array) $rows as $row ) {
+			$id = (int) $row['claim_id'];
+			if ( isset( $contexts[ $id ] ) ) {
+				continue;
+			}
+
+			foreach ( $formats as $format ) {
+				list( $prefix, $suffix ) = array_pad( explode( '%s', $format, 2 ), 2, '' );
+				if (
+					0 === strpos( $row['message'], $prefix )
+					&& ( '' === $suffix || substr( $row['message'], -strlen( $suffix ) ) === $suffix )
+				) {
+					$contexts[ $id ] = substr( $row['message'], strlen( $prefix ), strlen( $row['message'] ) - strlen( $prefix ) - strlen( $suffix ) );
+					break;
+				}
+			}
+		}
+
+		return $contexts;
+	}
+
+	/**
 	 * Print page styles.
 	 */
 	private function print_styles() {
@@ -549,6 +619,7 @@ class ActionScheduler_SettingsPage {
 				'error'     => __( 'Error: %1$s · retrying in %2$ss', 'action-scheduler' ),
 				'paused'    => __( 'Paused while tab is hidden', 'action-scheduler' ),
 				'idle'      => __( 'Idle slot', 'action-scheduler' ),
+				'starting'  => __( 'Starting', 'action-scheduler' ),
 				'overLimit' => __( 'Over limit', 'action-scheduler' ),
 				/* translators: %s: claim ID. */
 				'claim'     => __( 'Claim #%s', 'action-scheduler' ),

@@ -278,9 +278,30 @@
 		return el( 'div', { class: 'as-vis-stat' }, [ el( 'b', { text: value } ), el( 'span', { text: label } ) ] );
 	}
 
+	// Short labels for the contexts Action Scheduler itself uses; anything else is shown as-is.
+	var contextLabels = {
+		'WP CLI': [ 'CLI', 'cli' ],
+		'WP Cron': [ 'Cron', 'cron' ],
+		'Async Request': [ 'Async', 'async' ],
+		'Admin List Table': [ 'Admin', 'admin' ],
+	};
+
+	function contextBadge( context ) {
+		if ( ! context ) {
+			return el( 'span', { class: 'as-vis-ctx ctx-none', text: i18n.starting } );
+		}
+		var known = contextLabels[ context ];
+		return el( 'span', {
+			class: 'as-vis-ctx ctx-' + ( known ? known[ 1 ] : 'other' ),
+			text: known ? known[ 0 ] : context,
+			title: context,
+		} );
+	}
+
 	function lane( index, claim, over ) {
 		var label = el( 'div', { class: 'as-vis-lane-label' }, [
 			el( 'strong', { text: '#' + ( index + 1 ) } ),
+			claim ? contextBadge( claim.context ) : null,
 			el( 'small', {
 				text: claim
 					? sprintf( i18n.claim, claim.id ) + ' · ' + formatDuration( claim.age ) + ( over ? ' · ' + i18n.overLimit : '' )

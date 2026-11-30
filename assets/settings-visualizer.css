@@ -255,7 +255,7 @@
 
 .as-vis-lane {
 	display: grid;
-	grid-template-columns: 110px 1fr;
+	grid-template-columns: 140px 1fr;
 	gap: 8px;
 	align-items: center;
 	padding: 12px 0;
@@ -274,6 +274,33 @@
 .as-vis-lane-label small {
 	display: block;
 	color: var(--as-muted);
+}
+
+.as-vis-ctx {
+	display: inline-block;
+	margin-left: 6px;
+	padding: 0 6px;
+	border-radius: 9px;
+	font-size: 11px;
+	line-height: 18px;
+	color: #fff;
+	background: var(--as-muted);
+	max-width: 80px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	vertical-align: middle;
+}
+
+.as-vis-ctx.ctx-cli   { background: #3c434a; }
+.as-vis-ctx.ctx-cron  { background: #8a2be2; }
+.as-vis-ctx.ctx-async { background: #007cba; }
+.as-vis-ctx.ctx-admin { background: #996800; }
+
+.as-vis-ctx.ctx-none {
+	background: transparent;
+	color: var(--as-muted);
+	border: 1px dashed var(--as-border);
 }
 
 .as-vis-lane.is-idle .as-vis-track {

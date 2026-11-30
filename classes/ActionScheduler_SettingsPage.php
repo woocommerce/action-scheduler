@@ -168,7 +168,7 @@ class ActionScheduler_SettingsPage {
 					</span>
 				</p>
 
-				<table class="form-table as-settings-fields" role="presentation">
+				<div class="as-settings-fields">
 					<?php
 					$this->number_row(
 						'concurrent_batches',
@@ -193,9 +193,9 @@ class ActionScheduler_SettingsPage {
 						__( 'Number of actions each queue runner claims at a time.', 'action-scheduler' )
 					);
 					?>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Async request runner', 'action-scheduler' ); ?></th>
-						<td>
+					<div class="as-setting">
+						<div class="as-setting-label"><?php esc_html_e( 'Async request runner', 'action-scheduler' ); ?></div>
+						<div class="as-setting-control">
 							<label>
 								<input type="checkbox" name="<?php echo esc_attr( $name ); ?>[async_runner]" value="1" <?php checked( $settings['async_runner'] ); ?>>
 								<?php esc_html_e( 'Allow queue runners to be started via loopback (async) requests', 'action-scheduler' ); ?>
@@ -204,8 +204,8 @@ class ActionScheduler_SettingsPage {
 								<?php esc_html_e( 'If disabled, queues are only processed via WP Cron (or WP CLI).', 'action-scheduler' ); ?>
 								<code>action_scheduler_allow_async_request_runner</code>
 							</p>
-						</td>
-					</tr>
+						</div>
+					</div>
 					<?php
 					$this->number_row(
 						'retention_period',
@@ -230,7 +230,7 @@ class ActionScheduler_SettingsPage {
 						__( 'Failed actions older than this are deleted.', 'action-scheduler' )
 					);
 					?>
-				</table>
+				</div>
 
 				<?php submit_button(); ?>
 			</form>
@@ -257,9 +257,9 @@ class ActionScheduler_SettingsPage {
 	private function number_row( $key, $label, $settings, $baseline, $min, $max, $unit, $hook, $description ) {
 		$id = 'as-setting-' . $key;
 		?>
-		<tr>
-			<th scope="row"><label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?></label></th>
-			<td>
+		<div class="as-setting">
+			<div class="as-setting-label"><label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?></label></div>
+			<div class="as-setting-control">
 				<input type="number" class="small-text" id="<?php echo esc_attr( $id ); ?>"
 					name="<?php echo esc_attr( ActionScheduler_Settings::OPTION_NAME . '[' . $key . ']' ); ?>"
 					value="<?php echo esc_attr( $settings[ $key ] ); ?>"
@@ -277,8 +277,8 @@ class ActionScheduler_SettingsPage {
 					);
 					?>
 				</p>
-			</td>
-		</tr>
+			</div>
+		</div>
 		<?php
 	}
 

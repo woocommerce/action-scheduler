@@ -225,6 +225,7 @@ abstract class ActionScheduler {
 
 		require_once self::plugin_path( 'functions.php' );
 		ActionScheduler_DataController::init();
+		ActionScheduler_Settings::instance()->init();
 
 		$store                      = self::store();
 		$logger                     = self::logger();

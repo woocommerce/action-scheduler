@@ -141,6 +141,15 @@ abstract class ActionScheduler {
 			}
 			$namespace    = strtolower( substr( $class, 0, $separator ) );
 			$class        = substr( $class, $separator + 1 );
+
+			// Classes in the Admin namespace follow PSR-4, under classes/Admin/.
+			if ( 'action_scheduler\\admin' === $namespace ) {
+				$file = $classes_dir . 'Admin' . $d . $class . '.php';
+				if ( preg_match( '/^[A-Za-z_]+$/', $class ) && file_exists( $file ) ) {
+					include $file;
+				}
+				return;
+			}
 			$is_migration = 'action_scheduler\\migration' === $namespace && self::is_class_migration( $class );
 			$is_cli       = 'action_scheduler\\wp_cli' === $namespace && self::is_class_cli( $class );
 
@@ -225,7 +234,7 @@ abstract class ActionScheduler {
 
 		require_once self::plugin_path( 'functions.php' );
 		ActionScheduler_DataController::init();
-		ActionScheduler_Settings::instance()->init();
+		\Action_Scheduler\Admin\Settings::instance()->init();
 
 		$store                      = self::store();
 		$logger                     = self::logger();

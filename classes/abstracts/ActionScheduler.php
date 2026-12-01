@@ -139,8 +139,8 @@ abstract class ActionScheduler {
 			if ( 0 !== strpos( $class, 'Action_Scheduler\\' ) ) {
 				return;
 			}
-			$namespace    = strtolower( substr( $class, 0, $separator ) );
-			$class        = substr( $class, $separator + 1 );
+			$namespace = strtolower( substr( $class, 0, $separator ) );
+			$class     = substr( $class, $separator + 1 );
 
 			// Classes in the Admin namespace follow PSR-4, under classes/Admin/.
 			if ( 'action_scheduler\\admin' === $namespace ) {
@@ -150,6 +150,7 @@ abstract class ActionScheduler {
 				}
 				return;
 			}
+
 			$is_migration = 'action_scheduler\\migration' === $namespace && self::is_class_migration( $class );
 			$is_cli       = 'action_scheduler\\wp_cli' === $namespace && self::is_class_cli( $class );
 

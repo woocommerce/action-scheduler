@@ -21,6 +21,13 @@ class ActionScheduler_Settings {
 	const FILTER_PRIORITY = 999;
 
 	/**
+	 * Logging modes.
+	 */
+	const LOGGING_ALL        = 'all';
+	const LOGGING_NO_ROUTINE = 'no_routine';
+	const LOGGING_NONE       = 'none';
+
+	/**
 	 * Instance.
 	 *
 	 * @var null|self
@@ -46,6 +53,11 @@ class ActionScheduler_Settings {
 	public function init() {
 		if ( $this->get( 'enabled' ) ) {
 			$this->add_overrides();
+
+			// The logger hooks its callbacks during its own init(), which always precedes action_scheduler_init.
+			if ( self::LOGGING_ALL !== $this->get( 'logging' ) ) {
+				add_action( 'action_scheduler_init', array( $this, 'remove_logger_callbacks' ), self::FILTER_PRIORITY );
+			}
 		}
 
 		if ( is_admin() ) {
@@ -67,6 +79,7 @@ class ActionScheduler_Settings {
 			'async_runner'            => true,
 			'retention_period'        => 31,  // Days (matches ActionScheduler_QueueCleaner's 31-day month).
 			'retention_period_failed' => 93,  // Days.
+			'logging'                 => self::LOGGING_ALL,
 		);
 	}
 
@@ -118,7 +131,73 @@ class ActionScheduler_Settings {
 			'async_runner'            => ! empty( $input['async_runner'] ),
 			'retention_period'        => $int( 'retention_period', 0, 3650 ),
 			'retention_period_failed' => $int( 'retention_period_failed', 0, 3650 ),
+			'logging'                 => isset( $input['logging'] ) && in_array( $input['logging'], array_keys( $this->get_logging_modes() ), true )
+				? $input['logging']
+				: $defaults['logging'],
 		);
+	}
+
+	/**
+	 * Available logging modes (mode => label).
+	 *
+	 * @return array
+	 */
+	public function get_logging_modes() {
+		return array(
+			self::LOGGING_ALL        => __( 'Log everything (default)', 'action-scheduler' ),
+			self::LOGGING_NO_ROUTINE => __( 'Skip routine entries (created, started, complete)', 'action-scheduler' ),
+			self::LOGGING_NONE       => __( 'Disable all non-critical', 'action-scheduler' ),
+		);
+	}
+
+	/**
+	 * Whether the routine lifecycle entries (created, started, complete) are currently being logged.
+	 *
+	 * @return bool
+	 */
+	public function is_routine_logging_enabled() {
+		return ! $this->get( 'enabled' ) || self::LOGGING_ALL === $this->get( 'logging' );
+	}
+
+	/**
+	 * Detach the logger's callbacks, according to the logging mode.
+	 *
+	 * The logger has no filter controlling whether an entry is written, so this works by unhooking the callbacks it
+	 * attaches in ActionScheduler_Logger::init(). Entries written by calling the logger directly (rather than via a
+	 * hook) are unaffected: within Action Scheduler these are rare, diagnostic messages, such as an action being
+	 * found to be corrupt.
+	 */
+	public function remove_logger_callbacks() {
+		$mode   = $this->get( 'logging' );
+		$logger = ActionScheduler::logger();
+
+		if ( self::LOGGING_ALL === $mode ) {
+			return;
+		}
+
+		$callbacks = array(
+			'action_scheduler_stored_action' => 'log_stored_action',
+			'action_scheduler_begin_execute' => 'log_started_action',
+			'action_scheduler_after_execute' => 'log_completed_action',
+		);
+
+		if ( self::LOGGING_NONE === $mode ) {
+			$callbacks += array(
+				'action_scheduler_canceled_action'     => 'log_canceled_action',
+				'action_scheduler_failed_execution'    => 'log_failed_action',
+				'action_scheduler_failed_action'       => 'log_timed_out_action',
+				'action_scheduler_unexpected_shutdown' => 'log_unexpected_shutdown',
+				'action_scheduler_reset_action'        => 'log_reset_action',
+				'action_scheduler_execution_ignored'   => 'log_ignored_action',
+				'action_scheduler_failed_fetch_action' => 'log_failed_fetch_action',
+				'action_scheduler_failed_to_schedule_next_instance' => 'log_failed_schedule_next_instance',
+				'action_scheduler_bulk_cancel_actions' => 'bulk_log_cancel_actions',
+			);
+		}
+
+		foreach ( $callbacks as $hook => $method ) {
+			remove_action( $hook, array( $logger, $method ), 10 );
+		}
 	}
 
 	/**

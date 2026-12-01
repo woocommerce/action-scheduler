@@ -419,6 +419,19 @@ class ActionScheduler_SettingsPage {
 						__( 'Failed actions older than this are deleted.', 'action-scheduler' )
 					);
 					?>
+					<div class="as-setting">
+						<div class="as-setting-label"><label for="as-setting-logging"><?php esc_html_e( 'Logging', 'action-scheduler' ); ?></label></div>
+						<div class="as-setting-control">
+							<select id="as-setting-logging" name="<?php echo esc_attr( $name ); ?>[logging]">
+								<?php foreach ( $this->settings->get_logging_modes() as $mode => $mode_label ) : ?>
+									<option value="<?php echo esc_attr( $mode ); ?>" <?php selected( $settings['logging'], $mode ); ?>><?php echo esc_html( $mode_label ); ?></option>
+								<?php endforeach; ?>
+							</select>
+							<p class="description">
+								<?php esc_html_e( 'Reduces log writes. Skipping routine entries keeps failures, timeouts and cancellations. Messages written directly to the logger, rather than in response to an action hook, are not affected.', 'action-scheduler' ); ?>
+							</p>
+						</div>
+					</div>
 				</div>
 
 				<?php submit_button(); ?>
@@ -701,6 +714,7 @@ class ActionScheduler_SettingsPage {
 				'concurrent_batches' => (int) $runner->get_allowed_concurrent_batches(),
 				'batch_size'         => (int) apply_filters( 'action_scheduler_queue_runner_batch_size', 25 ), // phpcs:ignore WooCommerce.Commenting.CommentHooks.MissingHookComment -- Documented where Action Scheduler applies it.
 				'async_runner'       => $this->settings->get( 'enabled' ) ? (bool) $this->settings->get( 'async_runner' ) : null,
+				'routine_logging'    => $this->settings->is_routine_logging_enabled(),
 			),
 			'pool'     => array(
 				'due'            => isset( $pool['due'] ) ? (int) $pool['due'] : 0,
@@ -811,6 +825,8 @@ class ActionScheduler_SettingsPage {
 				'stalled'   => __( 'Server not responding (try again later by refreshing this view and re-enabling)', 'action-scheduler' ),
 				'idle'      => __( 'Idle slot', 'action-scheduler' ),
 				'starting'  => __( 'Starting', 'action-scheduler' ),
+				'noCtx'     => __( 'n/a', 'action-scheduler' ),
+				'noCtxWhy'  => __( 'Context unknown: routine logging is disabled', 'action-scheduler' ),
 				'overLimit' => __( 'Over limit', 'action-scheduler' ),
 				/* translators: %s: claim ID. */
 				'claim'     => __( 'Claim #%s', 'action-scheduler' ),

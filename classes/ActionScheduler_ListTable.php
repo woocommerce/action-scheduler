@@ -714,7 +714,7 @@ class ActionScheduler_ListTable extends ActionScheduler_Abstract_ListTable {
 		if ( current_user_can( 'manage_options' ) ) {
 			printf(
 				' <a href="%1$s" class="as-settings-link" title="%2$s" aria-label="%2$s" style="text-decoration:none;vertical-align:middle;display:inline-block;margin:0 0 4px 6px"><span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></a>',
-				esc_url( ActionScheduler_SettingsPage::get_url() ),
+				esc_url( ActionScheduler_SettingsPage::get_url( ActionScheduler_SettingsPage::get_current_screen_url() ) ),
 				esc_attr__( 'Scheduled Action settings', 'action-scheduler' )
 			);
 		}

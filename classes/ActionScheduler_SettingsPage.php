@@ -27,6 +27,18 @@ class ActionScheduler_SettingsPage {
 	const AJAX_ACTION = 'action_scheduler_visualizer_snapshot';
 
 	/**
+	 * Admin files a return URL may point to. The list table is rendered at tools.php (our own page) and, when embedded
+	 * by another plugin such as WooCommerce, typically at admin.php.
+	 */
+	const RETURN_FILES = array( 'tools.php', 'admin.php' );
+
+	/**
+	 * Query args a return URL may carry: enough to identify the screen and restore the list table's view, but never
+	 * the args that trigger row or bulk actions (row_action, row_id, nonce, _wpnonce, action, action2, ID).
+	 */
+	const RETURN_ARGS = array( 'page', 'tab', 'status', 's', 'paged', 'orderby', 'order' );
+
+	/**
 	 * Instance.
 	 *
 	 * @var null|self
@@ -64,6 +76,7 @@ class ActionScheduler_SettingsPage {
 		add_action( 'admin_menu', array( $this, 'register_page' ) );
 		add_action( 'admin_init', array( $this, 'register_setting' ) );
 		add_action( 'admin_head', array( $this, 'hide_menu_item' ) );
+		add_filter( 'parent_file', array( $this, 'highlight_parent_menu' ) );
 		add_filter( 'submenu_file', array( $this, 'highlight_parent_menu_item' ) );
 		add_action( 'wp_ajax_' . self::AJAX_ACTION, array( $this, 'ajax_snapshot' ) );
 	}
@@ -71,10 +84,166 @@ class ActionScheduler_SettingsPage {
 	/**
 	 * URL of the settings page.
 	 *
+	 * @param string $return_url Optional URL of the screen the user is coming from, used for the "back" link. It is
+	 *                           validated (and rebuilt) when the settings page is rendered, see get_return_url().
 	 * @return string
 	 */
-	public static function get_url() {
-		return add_query_arg( 'page', self::PAGE_SLUG, admin_url( 'tools.php' ) );
+	public static function get_url( $return_url = '' ) {
+		$args = array( 'page' => self::PAGE_SLUG );
+
+		if ( '' !== $return_url ) {
+			$args['return'] = rawurlencode( $return_url );
+		}
+
+		// Although the page is registered under Tools, it is linked via admin.php. WordPress highlights any top-level
+		// menu matching the requested file, so linking via tools.php would always highlight Tools, even when the user
+		// arrived from (and will return to) a screen elsewhere, such as WooCommerce > Status.
+		return add_query_arg( $args, admin_url( 'admin.php' ) );
+	}
+
+	/**
+	 * URL of the default screen to return to: Tools > Scheduled Actions.
+	 *
+	 * @return string
+	 */
+	public static function get_default_return_url() {
+		return add_query_arg( 'page', 'action-scheduler', admin_url( 'tools.php' ) );
+	}
+
+	/**
+	 * URL of the current admin screen, suitable for passing to get_url(). Intended for use while rendering the list
+	 * table, wherever it is embedded.
+	 *
+	 * @return string
+	 */
+	public static function get_current_screen_url() {
+		global $pagenow;
+
+		$file = is_string( $pagenow ) ? $pagenow : '';
+		$url  = self::build_return_url( $file, wp_unslash( $_GET ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized within build_return_url().
+
+		return null === $url ? '' : $url;
+	}
+
+	/**
+	 * Build a return URL from scratch.
+	 *
+	 * Rather than trusting a supplied URL, only the admin file and an allowlisted set of query args are taken from
+	 * it. Each is sanitized, and the URL is rebuilt against admin_url(). Consequently the result can only ever point
+	 * at tools.php or admin.php on this site, and can never carry the args used to trigger list table actions.
+	 *
+	 * @param string $file  Admin file name, e.g. tools.php.
+	 * @param mixed  $query Query args (unslashed).
+	 * @return string|null The URL, or null if the input does not describe an acceptable screen.
+	 */
+	private static function build_return_url( $file, $query ) {
+		if ( ! in_array( $file, self::RETURN_FILES, true ) || ! is_array( $query ) ) {
+			return null;
+		}
+
+		$args = array();
+		foreach ( self::RETURN_ARGS as $key ) {
+			if ( ! isset( $query[ $key ] ) || ! is_scalar( $query[ $key ] ) ) {
+				continue;
+			}
+
+			$value = (string) $query[ $key ];
+
+			switch ( $key ) {
+				case 'paged':
+					$value = absint( $value ) > 1 ? (string) absint( $value ) : '';
+					break;
+				case 's':
+					$value = sanitize_text_field( $value );
+					break;
+				default:
+					$value = sanitize_key( $value );
+					break;
+			}
+
+			if ( '' !== $value ) {
+				$args[ $key ] = rawurlencode( $value );
+			}
+		}
+
+		// Every screen that renders the list table is a plugin page, so a page arg is required. Returning to the
+		// settings page itself would make no sense.
+		if ( empty( $args['page'] ) || self::PAGE_SLUG === $args['page'] ) {
+			return null;
+		}
+
+		return add_query_arg( $args, admin_url( $file ) );
+	}
+
+	/**
+	 * The validated URL of the screen to return to, taken from the `return` query arg, falling back to Tools >
+	 * Scheduled Actions.
+	 *
+	 * The arg survives saving the settings, because options.php redirects back to the form's referer (which includes
+	 * the query string).
+	 *
+	 * @return string
+	 */
+	private function get_return_url() {
+		$raw = isset( $_GET['return'] ) && is_string( $_GET['return'] ) ? wp_unslash( $_GET['return'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Rebuilt and sanitized below.
+		$url = null;
+
+		if ( '' !== $raw ) {
+			$parts = wp_parse_url( $raw );
+			$path  = is_array( $parts ) && isset( $parts['path'] ) ? $parts['path'] : '';
+			$query = array();
+
+			if ( is_array( $parts ) && isset( $parts['query'] ) ) {
+				wp_parse_str( $parts['query'], $query );
+			}
+
+			// Only the file name and allowlisted args are used: scheme, host and the rest of the path are discarded.
+			$url = self::build_return_url( wp_basename( $path ), $query );
+		}
+
+		return null === $url ? self::get_default_return_url() : $url;
+	}
+
+	/**
+	 * The plugin page slug of the screen we will return to.
+	 *
+	 * @return string
+	 */
+	private function get_return_page() {
+		$query = array();
+		wp_parse_str( (string) wp_parse_url( $this->get_return_url(), PHP_URL_QUERY ), $query );
+
+		return isset( $query['page'] ) && is_string( $query['page'] ) ? $query['page'] : 'action-scheduler';
+	}
+
+	/**
+	 * Whether the current request is for the settings page.
+	 *
+	 * @return bool
+	 */
+	private function is_settings_page() {
+		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return self::PAGE_SLUG === $page;
+	}
+
+	/**
+	 * Find the top-level menu containing a given submenu page.
+	 *
+	 * @param string $page Submenu page slug.
+	 * @return string|null Parent menu slug, or null if not found.
+	 */
+	private function find_parent_menu( $page ) {
+		global $submenu;
+
+		foreach ( (array) $submenu as $parent => $items ) {
+			foreach ( (array) $items as $item ) {
+				if ( isset( $item[2] ) && $page === $item[2] ) {
+					return $parent;
+				}
+			}
+		}
+
+		return null;
 	}
 
 	/**
@@ -100,14 +269,34 @@ class ActionScheduler_SettingsPage {
 	}
 
 	/**
-	 * Keep Tools > Scheduled Actions highlighted while viewing the settings page.
+	 * While viewing the settings page, highlight the top-level menu of the screen we will return to (Tools, or e.g.
+	 * WooCommerce when entered from WooCommerce > Status > Scheduled Actions).
+	 *
+	 * @param string $parent_file Current parent file.
+	 * @return string
+	 */
+	public function highlight_parent_menu( $parent_file ) {
+		if ( ! $this->is_settings_page() ) {
+			return $parent_file;
+		}
+
+		$parent = $this->find_parent_menu( $this->get_return_page() );
+		return null === $parent ? $parent_file : $parent;
+	}
+
+	/**
+	 * While viewing the settings page, highlight the submenu item of the screen we will return to.
 	 *
 	 * @param string|null $submenu_file Current submenu file.
 	 * @return string|null
 	 */
 	public function highlight_parent_menu_item( $submenu_file ) {
-		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		return self::PAGE_SLUG === $page ? 'action-scheduler' : $submenu_file;
+		if ( ! $this->is_settings_page() ) {
+			return $submenu_file;
+		}
+
+		$page = $this->get_return_page();
+		return null === $this->find_parent_menu( $page ) ? 'action-scheduler' : $page;
 	}
 
 	/**
@@ -141,7 +330,7 @@ class ActionScheduler_SettingsPage {
 		?>
 		<div class="wrap as-settings">
 			<h1 class="wp-heading-inline"><?php esc_html_e( 'Scheduled Action Settings', 'action-scheduler' ); ?></h1>
-			<a class="page-title-action" href="<?php echo esc_url( add_query_arg( 'page', 'action-scheduler', admin_url( 'tools.php' ) ) ); ?>">
+			<a class="page-title-action" href="<?php echo esc_url( $this->get_return_url() ); ?>">
 				<?php esc_html_e( 'Back to Scheduled Actions', 'action-scheduler' ); ?>
 			</a>
 			<hr class="wp-header-end">

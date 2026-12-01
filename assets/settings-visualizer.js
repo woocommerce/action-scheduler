@@ -304,7 +304,7 @@
 		var laneCount = Math.max( allowed, claims.length );
 		var laneNodes = [];
 		for ( var n = 0; n < laneCount; n++ ) {
-			laneNodes.push( lane( n, claims[ n ], n >= allowed ) );
+			laneNodes.push( lane( n, claims[ n ], n >= allowed, settings.routine_logging ) );
 		}
 		lanes.replaceChildren.apply( lanes, laneNodes );
 	}
@@ -321,7 +321,11 @@
 		'Admin List Table': [ 'Admin', 'admin' ],
 	};
 
-	function contextBadge( context ) {
+	function contextBadge( context, routineLogging ) {
+		if ( ! context && false === routineLogging ) {
+			// Contexts come from "action started via" log entries, which are not being written.
+			return el( 'span', { class: 'as-vis-ctx ctx-none', text: i18n.noCtx, title: i18n.noCtxWhy } );
+		}
 		if ( ! context ) {
 			return el( 'span', { class: 'as-vis-ctx ctx-none', text: i18n.starting } );
 		}
@@ -333,10 +337,10 @@
 		} );
 	}
 
-	function lane( index, claim, over ) {
+	function lane( index, claim, over, routineLogging ) {
 		var label = el( 'div', { class: 'as-vis-lane-label' }, [
 			el( 'strong', { text: '#' + ( index + 1 ) } ),
-			claim ? contextBadge( claim.context ) : null,
+			claim ? contextBadge( claim.context, routineLogging ) : null,
 			el( 'small', {
 				text: claim
 					? sprintf( i18n.claim, claim.id ) + ' · ' + formatDuration( claim.age ) + ( over ? ' · ' + i18n.overLimit : '' )

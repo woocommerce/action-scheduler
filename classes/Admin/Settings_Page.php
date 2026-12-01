@@ -479,14 +479,18 @@ class Settings_Page {
 	 * @param string $description Field description.
 	 */
 	private function number_row( $key, $label, $settings, $baseline, $min, $max, $unit, $hook, $description ) {
-		$id = 'as-setting-' . $key;
+		$id    = 'as-setting-' . $key;
+		$value = (int) $settings[ $key ];
+
+		// A value seeded from site code can fall outside this field's range, which would stop the form being saved.
+		$clamped = max( $min, min( $max, $value ) );
 		?>
 		<div class="as-setting">
 			<div class="as-setting-label"><label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?></label></div>
 			<div class="as-setting-control">
 				<input type="number" class="small-text" id="<?php echo esc_attr( $id ); ?>"
 					name="<?php echo esc_attr( Settings::OPTION_NAME . '[' . $key . ']' ); ?>"
-					value="<?php echo esc_attr( $settings[ $key ] ); ?>"
+					value="<?php echo esc_attr( $clamped ); ?>"
 					min="<?php echo esc_attr( $min ); ?>" max="<?php echo esc_attr( $max ); ?>" step="1">
 				<?php echo esc_html( $unit ); ?>
 				<p class="description">
@@ -499,6 +503,16 @@ class Settings_Page {
 						esc_html__( 'Without overrides: %s', 'action-scheduler' ),
 						'<strong>' . esc_html( $baseline[ $key ] ) . '</strong>'
 					);
+
+					if ( $clamped !== $value ) {
+						echo '<br>';
+						printf(
+							/* translators: 1: value currently set by site code, 2: nearest value this field allows. */
+							esc_html__( 'The current value (%1$s) is outside the range this field allows, so %2$s is shown instead.', 'action-scheduler' ),
+							'<strong>' . esc_html( $value ) . '</strong>',
+							'<strong>' . esc_html( $clamped ) . '</strong>'
+						);
+					}
 					?>
 				</p>
 			</div>
@@ -706,8 +720,15 @@ class Settings_Page {
 			}
 
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+			// Each query resets $wpdb->last_error, so it must be checked after every one of them.
 			$created = $wpdb->get_results( "SELECT claim_id, date_created_gmt FROM {$wpdb->actionscheduler_claims} WHERE claim_id IN ( {$id_list} )", ARRAY_A );
-			$counts  = $wpdb->get_results( "SELECT claim_id, status, COUNT(*) AS n FROM {$wpdb->actionscheduler_actions} WHERE claim_id IN ( {$id_list} ) GROUP BY claim_id, status", ARRAY_A );
+			if ( $wpdb->last_error ) {
+				return $this->query_error();
+			}
+			$counts = $wpdb->get_results( "SELECT claim_id, status, COUNT(*) AS n FROM {$wpdb->actionscheduler_actions} WHERE claim_id IN ( {$id_list} ) GROUP BY claim_id, status", ARRAY_A );
+			if ( $wpdb->last_error ) {
+				return $this->query_error();
+			}
 			$running = $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT claim_id, action_id, hook FROM {$wpdb->actionscheduler_actions} WHERE claim_id IN ( {$id_list} ) AND status = %s",
@@ -798,6 +819,32 @@ class Settings_Page {
 	}
 
 	/**
+	 * The "action started via %s" log message, as translated into the site locale.
+	 *
+	 * Switching locale reloads text domains and fires change_locale, which is too much work to repeat on every poll,
+	 * so the result is cached for a day per locale.
+	 *
+	 * @return string
+	 */
+	private function get_site_locale_started_format() {
+		$locale    = get_locale();
+		$transient = 'as_vis_started_fmt_' . md5( $locale );
+		$format    = get_transient( $transient );
+
+		if ( ! is_string( $format ) ) {
+			$format = '';
+			if ( switch_to_locale( $locale ) ) {
+				/* translators: %s: context */
+				$format = __( 'action started via %s', 'action-scheduler' );
+				restore_previous_locale();
+			}
+			set_transient( $transient, $format, DAY_IN_SECONDS );
+		}
+
+		return $format;
+	}
+
+	/**
 	 * An error for a failed snapshot query. The database error itself is not exposed.
 	 *
 	 * @return WP_Error
@@ -830,12 +877,10 @@ class Settings_Page {
 			__( 'action started via %s', 'action-scheduler' ),
 			'action started via %s',
 		);
-		if ( get_user_locale() !== get_locale() && switch_to_locale( get_locale() ) ) {
-			/* translators: %s: context */
-			$formats[] = __( 'action started via %s', 'action-scheduler' );
-			restore_previous_locale();
+		if ( get_user_locale() !== get_locale() ) {
+			$formats[] = $this->get_site_locale_started_format();
 		}
-		$formats = array_unique( $formats );
+		$formats = array_unique( array_filter( $formats ) );
 
 		$likes  = array();
 		$params = array( ActionScheduler_Store::STATUS_PENDING );

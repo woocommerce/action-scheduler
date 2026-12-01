@@ -263,6 +263,9 @@ class Settings {
 	 * Determine the value each setting would have if our overrides were not in place (that is, Action Scheduler's
 	 * default as modified by any other filter callbacks).
 	 *
+	 * Retention periods are rounded up to whole days, so that adopting them as overrides never shortens retention (for
+	 * example, a 6 hour period becomes 1 day rather than 0, which would mean deleting immediately).
+	 *
 	 * For the async runner, the filter's real input depends on the current state of the queue, so we pass true: the
 	 * result says whether site code allows async requests at all.
 	 *
@@ -277,8 +280,8 @@ class Settings {
 			'concurrent_batches'      => (int) ActionScheduler::runner()->get_allowed_concurrent_batches(),
 			'batch_size'              => (int) apply_filters( 'action_scheduler_queue_runner_batch_size', 25 ),
 			'async_runner'            => (bool) apply_filters( 'action_scheduler_allow_async_request_runner', true ),
-			'retention_period'        => (int) round( (int) apply_filters( 'action_scheduler_retention_period', 31 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
-			'retention_period_failed' => (int) round( (int) apply_filters( 'action_scheduler_retention_period_for_failed', 93 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
+			'retention_period'        => (int) ceil( (int) apply_filters( 'action_scheduler_retention_period', 31 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
+			'retention_period_failed' => (int) ceil( (int) apply_filters( 'action_scheduler_retention_period_for_failed', 93 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
 		);
 		// phpcs:enable WooCommerce.Commenting.CommentHooks.MissingHookComment
 

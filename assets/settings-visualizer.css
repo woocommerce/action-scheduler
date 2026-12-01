@@ -20,10 +20,6 @@
 	box-sizing: border-box;
 }
 
-#as-settings-form.as-overrides-off .as-settings-fields {
-	opacity: 0.55;
-}
-
 /* Settings grid: up to three controls per row. */
 
 .as-settings-fields {
@@ -96,6 +92,17 @@
 
 .as-vis[data-state="on"] .as-vis-off-note {
 	display: none;
+}
+
+/* Stalled: keep the last snapshot visible, but clearly inert. */
+.as-vis.is-stalled .as-vis-body {
+	filter: grayscale(1);
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+.as-vis.is-stalled .seg-running {
+	animation: none;
 }
 
 .as-vis-stats {

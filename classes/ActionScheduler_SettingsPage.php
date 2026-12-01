@@ -148,7 +148,7 @@ class ActionScheduler_SettingsPage {
 
 			<?php settings_errors(); ?>
 
-			<form method="post" action="options.php" id="as-settings-form" class="<?php echo $settings['enabled'] ? '' : 'as-overrides-off'; ?>">
+			<form method="post" action="options.php" id="as-settings-form">
 				<?php settings_fields( self::OPTION_GROUP ); ?>
 
 				<p class="as-settings-master">
@@ -608,16 +608,18 @@ class ActionScheduler_SettingsPage {
 		}
 
 		$config = array(
-			'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-			'action'  => self::AJAX_ACTION,
-			'nonce'   => wp_create_nonce( self::AJAX_ACTION ),
-			'minPoll' => 2000,
-			'i18n'    => array(
+			'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
+			'action'     => self::AJAX_ACTION,
+			'nonce'      => wp_create_nonce( self::AJAX_ACTION ),
+			'minPoll'    => 2000,
+			'stallAfter' => 20000,
+			'i18n'       => array(
 				/* translators: 1: poll interval in seconds, 2: response time in ms, 3: query time in ms. */
 				'polling'   => __( 'Polling every %1$ss · last response %2$sms (query %3$sms)', 'action-scheduler' ),
 				/* translators: 1: error message, 2: retry delay in seconds. */
 				'error'     => __( 'Error: %1$s · retrying in %2$ss', 'action-scheduler' ),
 				'paused'    => __( 'Paused while tab is hidden', 'action-scheduler' ),
+				'stalled'   => __( 'Server not responding (try again later by refreshing this view and re-enabling)', 'action-scheduler' ),
 				'idle'      => __( 'Idle slot', 'action-scheduler' ),
 				'starting'  => __( 'Starting', 'action-scheduler' ),
 				'overLimit' => __( 'Over limit', 'action-scheduler' ),

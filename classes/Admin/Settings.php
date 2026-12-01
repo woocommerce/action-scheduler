@@ -1,14 +1,16 @@
 <?php
 
+namespace Action_Scheduler\Admin;
+
+use ActionScheduler;
+
 /**
- * Class ActionScheduler_Settings
+ * Stores administrator-defined overrides for a handful of Action Scheduler's performance, retention and logging
+ * settings, and (when overrides are enabled) applies them via the relevant hooks.
  *
- * Stores administrator-defined overrides for a handful of Action Scheduler's performance and retention settings, and
- * (when overrides are enabled) applies them via the relevant filter hooks at a late priority.
- *
- * Experimental: see the experiment/settings-visualizer branch.
+ * @since 4.3.0
  */
-class ActionScheduler_Settings {
+class Settings {
 
 	/**
 	 * Option used to store the settings.
@@ -35,9 +37,16 @@ class ActionScheduler_Settings {
 	private static $instance = null;
 
 	/**
+	 * Memoized result of get_all(), alongside the raw option value it was derived from.
+	 *
+	 * @var null|array
+	 */
+	private $memo = null;
+
+	/**
 	 * Get instance.
 	 *
-	 * @return ActionScheduler_Settings
+	 * @return Settings
 	 */
 	public static function instance() {
 		if ( null === self::$instance ) {
@@ -54,14 +63,16 @@ class ActionScheduler_Settings {
 		if ( $this->get( 'enabled' ) ) {
 			$this->add_overrides();
 
-			// The logger hooks its callbacks during its own init(), which always precedes action_scheduler_init.
+			// The logger hooks its callbacks during its own init(), which always precedes action_scheduler_init. The
+			// migration runner re-hooks log_stored_action after each batch, so we also unhook again at that point.
 			if ( self::LOGGING_ALL !== $this->get( 'logging' ) ) {
 				add_action( 'action_scheduler_init', array( $this, 'remove_logger_callbacks' ), self::FILTER_PRIORITY );
+				add_action( 'action_scheduler/migration_batch_complete', array( $this, 'remove_logger_callbacks' ), self::FILTER_PRIORITY ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Existing hook name.
 			}
 		}
 
 		if ( is_admin() ) {
-			ActionScheduler_SettingsPage::instance()->init( $this );
+			Settings_Page::instance()->init( $this );
 		}
 	}
 
@@ -89,10 +100,28 @@ class ActionScheduler_Settings {
 	 * @return array
 	 */
 	public function get_all() {
-		$stored = get_option( self::OPTION_NAME, array() );
-		$stored = is_array( $stored ) ? $stored : array();
+		$raw = get_option( self::OPTION_NAME, false );
 
-		return $this->sanitize( array_merge( $this->get_defaults(), $stored ) );
+		// Filter callbacks call this repeatedly, so only re-sanitize if the stored value has changed.
+		if ( null === $this->memo || $this->memo['raw'] !== $raw ) {
+			$stored     = is_array( $raw ) ? $raw : array();
+			$this->memo = array(
+				'raw'      => $raw,
+				'settings' => $this->sanitize( array_merge( $this->get_defaults(), $stored ) ),
+			);
+		}
+
+		return $this->memo['settings'];
+	}
+
+	/**
+	 * Whether the settings have ever been saved. Until they have, the settings screen should show the values currently
+	 * in effect, rather than Action Scheduler's defaults.
+	 *
+	 * @return bool
+	 */
+	public function has_saved_settings() {
+		return is_array( get_option( self::OPTION_NAME, false ) );
 	}
 
 	/**
@@ -131,7 +160,8 @@ class ActionScheduler_Settings {
 			'async_runner'            => ! empty( $input['async_runner'] ),
 			'retention_period'        => $int( 'retention_period', 0, 3650 ),
 			'retention_period_failed' => $int( 'retention_period_failed', 0, 3650 ),
-			'logging'                 => isset( $input['logging'] ) && in_array( $input['logging'], array_keys( $this->get_logging_modes() ), true )
+			// A plain list rather than get_logging_modes(), to avoid loading translations this early in the request.
+			'logging'                 => isset( $input['logging'] ) && in_array( $input['logging'], array( self::LOGGING_ALL, self::LOGGING_NO_ROUTINE, self::LOGGING_NONE ), true )
 				? $input['logging']
 				: $defaults['logging'],
 		);
@@ -163,9 +193,10 @@ class ActionScheduler_Settings {
 	 * Detach the logger's callbacks, according to the logging mode.
 	 *
 	 * The logger has no filter controlling whether an entry is written, so this works by unhooking the callbacks it
-	 * attaches in ActionScheduler_Logger::init(). Entries written by calling the logger directly (rather than via a
-	 * hook) are unaffected: within Action Scheduler these are rare, diagnostic messages, such as an action being
-	 * found to be corrupt.
+	 * attaches in ActionScheduler_Logger::init(). Critical entries (failures, timeouts, unexpected shutdowns and
+	 * problems fetching or rescheduling an action) are kept in every mode, so a failed action still records why it
+	 * failed. Entries written by calling the logger directly (rather than via a hook) are also unaffected: within
+	 * Action Scheduler these are rare, diagnostic messages, such as an action being found to be corrupt.
 	 */
 	public function remove_logger_callbacks() {
 		$mode   = $this->get( 'logging' );
@@ -184,13 +215,8 @@ class ActionScheduler_Settings {
 		if ( self::LOGGING_NONE === $mode ) {
 			$callbacks += array(
 				'action_scheduler_canceled_action'     => 'log_canceled_action',
-				'action_scheduler_failed_execution'    => 'log_failed_action',
-				'action_scheduler_failed_action'       => 'log_timed_out_action',
-				'action_scheduler_unexpected_shutdown' => 'log_unexpected_shutdown',
 				'action_scheduler_reset_action'        => 'log_reset_action',
 				'action_scheduler_execution_ignored'   => 'log_ignored_action',
-				'action_scheduler_failed_fetch_action' => 'log_failed_fetch_action',
-				'action_scheduler_failed_to_schedule_next_instance' => 'log_failed_schedule_next_instance',
 				'action_scheduler_bulk_cancel_actions' => 'bulk_log_cancel_actions',
 			);
 		}
@@ -237,7 +263,8 @@ class ActionScheduler_Settings {
 	 * Determine the value each setting would have if our overrides were not in place (that is, Action Scheduler's
 	 * default as modified by any other filter callbacks).
 	 *
-	 * The async runner is excluded, because its filter's input depends on the current state of the queue.
+	 * For the async runner, the filter's real input depends on the current state of the queue, so we pass true: the
+	 * result says whether site code allows async requests at all.
 	 *
 	 * @return array
 	 */
@@ -249,6 +276,7 @@ class ActionScheduler_Settings {
 		$values = array(
 			'concurrent_batches'      => (int) ActionScheduler::runner()->get_allowed_concurrent_batches(),
 			'batch_size'              => (int) apply_filters( 'action_scheduler_queue_runner_batch_size', 25 ),
+			'async_runner'            => (bool) apply_filters( 'action_scheduler_allow_async_request_runner', true ),
 			'retention_period'        => (int) round( (int) apply_filters( 'action_scheduler_retention_period', 31 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
 			'retention_period_failed' => (int) round( (int) apply_filters( 'action_scheduler_retention_period_for_failed', 93 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
 		);

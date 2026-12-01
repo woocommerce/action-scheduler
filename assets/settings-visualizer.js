@@ -66,8 +66,8 @@
 
 	var panel = document.getElementById( 'as-vis' );
 	var toggle = document.getElementById( 'as-vis-toggle' );
-	if ( ! panel || ! toggle ) {
-		return;
+	if ( ! panel || ! toggle || toggle.disabled ) {
+		return; // Disabled: the data store in use is not supported.
 	}
 
 	var body = document.getElementById( 'as-vis-body' );
@@ -86,15 +86,10 @@
 	var controller = null;
 	var requestId = 0;
 	var watchdog = null;
+	var lastStart = null; // When the most recent request started (performance.now()), even if since aborted.
 
-	var bucketLabels = {
-		'1m': '≤ 1 min',
-		'10m': '≤ 10 min',
-		'1h': '≤ 1 hour',
-		'1d': '≤ 1 day',
-		'7d': '≤ 7 days',
-		later: 'Later',
-	};
+	var bucketLabels = i18n.buckets || {};
+	var segmentLabels = i18n.segments || {};
 
 	function setStatus( text, isError ) {
 		status.textContent = text;
@@ -108,6 +103,14 @@
 	 */
 	function nextInterval( durationMs ) {
 		return Math.max( MIN_POLL, Math.ceil( durationMs / 1000 ) * 1000 );
+	}
+
+	/**
+	 * Resume polling (after enabling, or the tab becoming visible) without breaking the minimum interval: an aborted
+	 * request may still be running on the server.
+	 */
+	function resume() {
+		schedule( null === lastStart ? 0 : interval - ( performance.now() - lastStart ) );
 	}
 
 	function schedule( delay ) {
@@ -131,6 +134,7 @@
 		controller = window.AbortController ? new AbortController() : null;
 		var started = performance.now();
 		var id = ++requestId;
+		lastStart = started;
 
 		// Give up entirely if the server takes too long: see stall().
 		clearTimeout( watchdog );
@@ -146,16 +150,31 @@
 			signal: controller ? controller.signal : undefined,
 		} )
 			.then( function ( response ) {
-				return response.json().catch( function () {
-					throw new Error( 'HTTP ' + response.status );
-				} );
+				// Expired nonce (403), logged out (400) and the like will not fix themselves by retrying.
+				var terminal = [ 400, 401, 403 ].indexOf( response.status ) !== -1;
+				return response.json().then(
+					function ( json ) {
+						return { json: json, terminal: terminal, status: response.status };
+					},
+					function () {
+						return { json: null, terminal: terminal, status: response.status };
+					}
+				);
 			} )
-			.then( function ( json ) {
+			.then( function ( result ) {
 				if ( id !== requestId ) {
 					return; // Superseded (e.g. the request stalled, or the visualizer was switched off).
 				}
+				var json = result.json;
+				var message =
+					( json && json.data && json.data.message ) ||
+					( json && ! result.terminal ? i18n.unexpected : 'HTTP ' + result.status );
+				if ( result.terminal || ( json && json.data && json.data.terminal ) ) {
+					stop( message );
+					return;
+				}
 				if ( ! json || ! json.success ) {
-					throw new Error( ( json && json.data && json.data.message ) || 'Unexpected response' );
+					throw new Error( message );
 				}
 				var duration = performance.now() - started;
 				interval = nextInterval( duration );
@@ -176,7 +195,9 @@
 				clearTimeout( watchdog );
 				inFlight = false;
 				controller = null;
-				schedule( interval - ( performance.now() - started ) );
+				if ( enabled ) {
+					schedule( interval - ( performance.now() - started ) );
+				}
 			} );
 	}
 
@@ -205,6 +226,20 @@
 		status.appendChild( el( 'strong', { text: i18n.stalled } ) );
 	}
 
+	/**
+	 * Polling cannot succeed (for example, the nonce has expired): stop, and say so. Unlike stall(), the preference is
+	 * not changed, because reloading the page normally fixes it.
+	 */
+	function stop( message ) {
+		enabled = false;
+		toggle.checked = false;
+		clearTimeout( timer );
+		clearTimeout( watchdog );
+		inFlight = false;
+		controller = null;
+		setStatus( sprintf( i18n.stopped, message ), true );
+	}
+
 	function setEnabled( on ) {
 		enabled = on;
 		panel.classList.remove( 'is-stalled' );
@@ -217,8 +252,7 @@
 		} catch ( e ) {}
 
 		if ( on ) {
-			interval = MIN_POLL;
-			poll();
+			resume();
 		} else {
 			requestId++;
 			inFlight = false;
@@ -244,7 +278,7 @@
 			clearTimeout( timer );
 			setStatus( i18n.paused );
 		} else {
-			poll();
+			resume();
 		}
 	} );
 
@@ -362,7 +396,7 @@
 				return el( 'i', {
 					class: 'seg-' + key,
 					style: 'flex-grow:' + c[ key ],
-					title: key + ': ' + c[ key ],
+					title: ( segmentLabels[ key ] || key ) + ': ' + c[ key ],
 				} );
 			} );
 

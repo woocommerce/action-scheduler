@@ -1,15 +1,22 @@
 <?php
 
+namespace Action_Scheduler\Admin;
+
+use ActionScheduler;
+use ActionScheduler_DBLogger;
+use ActionScheduler_DBStore;
+use ActionScheduler_HybridStore;
+use ActionScheduler_Store;
+use WP_Error;
+
 /**
- * Class ActionScheduler_SettingsPage
+ * Admin screen for the Settings class, plus an optional live visualization of the queue.
  *
- * Admin screen for ActionScheduler_Settings, plus an optional live visualization of the queue.
- *
- * Experimental: see the experiment/settings-visualizer branch.
+ * @since 4.3.0
  *
  * @codeCoverageIgnore
  */
-class ActionScheduler_SettingsPage {
+class Settings_Page {
 
 	/**
 	 * Menu slug of the settings page.
@@ -48,14 +55,14 @@ class ActionScheduler_SettingsPage {
 	/**
 	 * Settings.
 	 *
-	 * @var ActionScheduler_Settings
+	 * @var Settings
 	 */
 	private $settings;
 
 	/**
 	 * Get instance.
 	 *
-	 * @return ActionScheduler_SettingsPage
+	 * @return Settings_Page
 	 */
 	public static function instance() {
 		if ( null === self::$instance ) {
@@ -68,9 +75,9 @@ class ActionScheduler_SettingsPage {
 	/**
 	 * Setup hooks.
 	 *
-	 * @param ActionScheduler_Settings $settings Settings object.
+	 * @param Settings $settings Settings object.
 	 */
-	public function init( ActionScheduler_Settings $settings ) {
+	public function init( Settings $settings ) {
 		$this->settings = $settings;
 
 		add_action( 'admin_menu', array( $this, 'register_page' ) );
@@ -305,7 +312,7 @@ class ActionScheduler_SettingsPage {
 	public function register_setting() {
 		register_setting(
 			self::OPTION_GROUP,
-			ActionScheduler_Settings::OPTION_NAME,
+			Settings::OPTION_NAME,
 			array(
 				'type'              => 'array',
 				'sanitize_callback' => array( $this->settings, 'sanitize' ),
@@ -324,7 +331,14 @@ class ActionScheduler_SettingsPage {
 
 		$settings = $this->settings->get_all();
 		$baseline = $this->settings->get_baseline_values();
-		$name     = ActionScheduler_Settings::OPTION_NAME;
+		$name     = Settings::OPTION_NAME;
+
+		// Until the settings are first saved, start from the values currently in effect (which may already have been
+		// changed by site code), so that enabling the overrides does not silently revert them to Action Scheduler's
+		// defaults.
+		if ( ! $this->settings->has_saved_settings() ) {
+			$settings = array_merge( $settings, $baseline );
+		}
 
 		$this->print_styles();
 		?>
@@ -351,7 +365,7 @@ class ActionScheduler_SettingsPage {
 						printf(
 							/* translators: %d: filter priority. */
 							esc_html__( 'When enabled, each value below is enforced via its filter hook at priority %d. When disabled, Action Scheduler behaves as if this screen did not exist.', 'action-scheduler' ),
-							(int) ActionScheduler_Settings::FILTER_PRIORITY
+							(int) Settings::FILTER_PRIORITY
 						);
 						?>
 					</span>
@@ -392,6 +406,14 @@ class ActionScheduler_SettingsPage {
 							<p class="description">
 								<?php esc_html_e( 'If disabled, queues are only processed via WP Cron (or WP CLI).', 'action-scheduler' ); ?>
 								<code>action_scheduler_allow_async_request_runner</code>
+								<br>
+								<?php
+								printf(
+									/* translators: %s: value in effect if overrides are disabled. */
+									esc_html__( 'Without overrides: %s', 'action-scheduler' ),
+									'<strong>' . ( $baseline['async_runner'] ? esc_html__( 'allowed', 'action-scheduler' ) : esc_html__( 'blocked by site code', 'action-scheduler' ) ) . '</strong>'
+								);
+								?>
 							</p>
 						</div>
 					</div>
@@ -428,7 +450,7 @@ class ActionScheduler_SettingsPage {
 								<?php endforeach; ?>
 							</select>
 							<p class="description">
-								<?php esc_html_e( 'Reduces log writes. Skipping routine entries keeps failures, timeouts and cancellations. Messages written directly to the logger, rather than in response to an action hook, are not affected.', 'action-scheduler' ); ?>
+								<?php esc_html_e( 'Reduces log writes. Skipping routine entries keeps everything except created, started and complete. Disabling all non-critical entries also drops cancellations, resets and ignored actions. Failures, timeouts and other errors are always logged.', 'action-scheduler' ); ?>
 							</p>
 						</div>
 					</div>
@@ -463,7 +485,7 @@ class ActionScheduler_SettingsPage {
 			<div class="as-setting-label"><label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $label ); ?></label></div>
 			<div class="as-setting-control">
 				<input type="number" class="small-text" id="<?php echo esc_attr( $id ); ?>"
-					name="<?php echo esc_attr( ActionScheduler_Settings::OPTION_NAME . '[' . $key . ']' ); ?>"
+					name="<?php echo esc_attr( Settings::OPTION_NAME . '[' . $key . ']' ); ?>"
 					value="<?php echo esc_attr( $settings[ $key ] ); ?>"
 					min="<?php echo esc_attr( $min ); ?>" max="<?php echo esc_attr( $max ); ?>" step="1">
 				<?php echo esc_html( $unit ); ?>
@@ -488,19 +510,40 @@ class ActionScheduler_SettingsPage {
 	 * Render the visualizer panel. It is inert until switched on by the user (state is remembered per browser).
 	 */
 	private function render_visualizer() {
+		$supported = self::is_visualizer_supported();
 		?>
-		<div class="as-vis" id="as-vis" data-state="off">
+		<div class="as-vis<?php echo $supported ? '' : ' is-unsupported'; ?>" id="as-vis" data-state="off">
 			<div class="as-vis-head">
 				<h2><?php esc_html_e( 'Live queue visualization', 'action-scheduler' ); ?></h2>
 				<label class="as-vis-toggle">
-					<input type="checkbox" id="as-vis-toggle">
+					<input type="checkbox" id="as-vis-toggle" <?php disabled( ! $supported ); ?> <?php echo $supported ? '' : 'aria-describedby="as-vis-unsupported"'; ?>>
 					<?php esc_html_e( 'Enable', 'action-scheduler' ); ?>
 				</label>
 				<span class="as-vis-status" id="as-vis-status" aria-live="polite"></span>
 			</div>
-			<p class="description as-vis-off-note">
-				<?php esc_html_e( 'Off by default: when enabled, this panel queries the database every few seconds (never more often than every 2 seconds, and less often if responses are slow).', 'action-scheduler' ); ?>
-			</p>
+			<?php if ( $supported ) : ?>
+				<p class="description as-vis-off-note">
+					<?php esc_html_e( 'Off by default: when enabled, this panel queries the database every few seconds (never more often than every 2 seconds, and less often if responses are slow).', 'action-scheduler' ); ?>
+				</p>
+			<?php else : ?>
+				<div class="description as-vis-off-note" id="as-vis-unsupported">
+					<p>
+						<?php
+						printf(
+							/* translators: 1: required data store class, 2: data store class currently in use. */
+							esc_html__( 'The live visualization is only available when Action Scheduler stores actions in its own database tables (%1$s). This site is currently using %2$s.', 'action-scheduler' ),
+							'<code>ActionScheduler_DBStore</code>',
+							'<code>' . esc_html( get_class( ActionScheduler::store() ) ) . '</code>'
+						);
+						?>
+					</p>
+					<?php if ( ActionScheduler::store() instanceof ActionScheduler_HybridStore ) : ?>
+						<p>
+							<?php esc_html_e( 'This is normally temporary: the hybrid store is used while existing actions are migrated to the custom tables, which usually finishes fairly soon. Please check back later, when the migration has completed.', 'action-scheduler' ); ?>
+						</p>
+					<?php endif; ?>
+				</div>
+			<?php endif; ?>
 			<div class="as-vis-body" id="as-vis-body" hidden>
 				<div class="as-vis-stats" id="as-vis-stats"></div>
 				<div class="as-vis-flow">
@@ -535,6 +578,17 @@ class ActionScheduler_SettingsPage {
 	}
 
 	/**
+	 * Whether the visualizer can be used. Its queries read the custom tables directly, so it requires the DB store (or
+	 * a subclass of it). The hybrid store, used during migration, is excluded because actions not yet migrated would
+	 * not be counted.
+	 *
+	 * @return bool
+	 */
+	private static function is_visualizer_supported() {
+		return ActionScheduler::store() instanceof ActionScheduler_DBStore;
+	}
+
+	/**
 	 * AJAX: return a snapshot of the queue.
 	 */
 	public function ajax_snapshot() {
@@ -544,13 +598,21 @@ class ActionScheduler_SettingsPage {
 			wp_send_json_error( array( 'message' => __( 'Sorry, you are not allowed to do that.', 'action-scheduler' ) ), 403 );
 		}
 
-		$store = ActionScheduler::store();
-		if ( ! ( $store instanceof ActionScheduler_DBStore ) && ! ( $store instanceof ActionScheduler_HybridStore ) ) {
-			wp_send_json_error( array( 'message' => __( 'The visualizer requires the custom tables data store.', 'action-scheduler' ) ) );
+		if ( ! self::is_visualizer_supported() ) {
+			wp_send_json_error(
+				array(
+					'message'  => __( 'The visualizer requires the custom tables data store.', 'action-scheduler' ),
+					'terminal' => true,
+				)
+			);
 		}
 
 		$start    = microtime( true );
 		$snapshot = $this->get_snapshot();
+
+		if ( is_wp_error( $snapshot ) ) {
+			wp_send_json_error( array( 'message' => $snapshot->get_error_message() ), 500 );
+		}
 
 		$snapshot['query_ms'] = (int) round( ( microtime( true ) - $start ) * 1000 );
 		wp_send_json_success( $snapshot );
@@ -559,7 +621,7 @@ class ActionScheduler_SettingsPage {
 	/**
 	 * Build a snapshot of the queue: the pools of unclaimed pending actions, and the state of each active claim.
 	 *
-	 * @return array
+	 * @return array|WP_Error The snapshot, or an error if any of the queries failed.
 	 */
 	private function get_snapshot() {
 		global $wpdb;
@@ -597,7 +659,9 @@ class ActionScheduler_SettingsPage {
 
 		$sql  = 'SELECT ' . implode( ', ', $select ) . " FROM {$wpdb->actionscheduler_actions} WHERE claim_id = 0 AND status = %s";
 		$pool = $wpdb->get_row( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
-		$pool = is_array( $pool ) ? $pool : array();
+		if ( ! is_array( $pool ) || $wpdb->last_error ) {
+			return $this->query_error();
+		}
 
 		$future_buckets = array();
 		foreach ( array_merge( array_keys( $buckets ), array( 'later' ) ) as $key ) {
@@ -615,6 +679,9 @@ class ActionScheduler_SettingsPage {
 				ActionScheduler_Store::STATUS_RUNNING
 			)
 		);
+		if ( $wpdb->last_error ) {
+			return $this->query_error();
+		}
 		$claim_ids = array_map( 'intval', $claim_ids );
 		$claims    = array();
 
@@ -649,6 +716,10 @@ class ActionScheduler_SettingsPage {
 				ARRAY_A
 			);
 			// phpcs:enable
+
+			if ( $wpdb->last_error ) {
+				return $this->query_error();
+			}
 
 			$status_map = array(
 				ActionScheduler_Store::STATUS_COMPLETE => 'complete',
@@ -727,6 +798,15 @@ class ActionScheduler_SettingsPage {
 	}
 
 	/**
+	 * An error for a failed snapshot query. The database error itself is not exposed.
+	 *
+	 * @return WP_Error
+	 */
+	private function query_error() {
+		return new WP_Error( 'action_scheduler_visualizer_query', __( 'A database query failed while building the snapshot.', 'action-scheduler' ) );
+	}
+
+	/**
 	 * Determine the context (WP Cron, WP CLI, Async Request, etc) in which each claim is being processed.
 	 *
 	 * This is taken from the most recent "action started via %s" log entry among the claim's actions that have
@@ -743,14 +823,19 @@ class ActionScheduler_SettingsPage {
 			return array();
 		}
 
-		// The message is translatable, so match both the current locale and English.
-		$formats = array_unique(
-			array(
-				/* translators: %s: context */
-				__( 'action started via %s', 'action-scheduler' ),
-				'action started via %s',
-			)
+		// The message is translatable, so match the viewer's locale, the site locale (used by cron and CLI runners) and
+		// English.
+		$formats = array(
+			/* translators: %s: context */
+			__( 'action started via %s', 'action-scheduler' ),
+			'action started via %s',
 		);
+		if ( get_user_locale() !== get_locale() && switch_to_locale( get_locale() ) ) {
+			/* translators: %s: context */
+			$formats[] = __( 'action started via %s', 'action-scheduler' );
+			restore_previous_locale();
+		}
+		$formats = array_unique( $formats );
 
 		$likes  = array();
 		$params = array( ActionScheduler_Store::STATUS_PENDING );
@@ -818,31 +903,49 @@ class ActionScheduler_SettingsPage {
 			'stallAfter' => 20000,
 			'i18n'       => array(
 				/* translators: 1: poll interval in seconds, 2: response time in ms, 3: query time in ms. */
-				'polling'   => __( 'Polling every %1$ss · last response %2$sms (query %3$sms)', 'action-scheduler' ),
+				'polling'    => __( 'Polling every %1$ss · last response %2$sms (query %3$sms)', 'action-scheduler' ),
 				/* translators: 1: error message, 2: retry delay in seconds. */
-				'error'     => __( 'Error: %1$s · retrying in %2$ss', 'action-scheduler' ),
-				'paused'    => __( 'Paused while tab is hidden', 'action-scheduler' ),
-				'stalled'   => __( 'Server not responding (try again later by refreshing this view and re-enabling)', 'action-scheduler' ),
-				'idle'      => __( 'Idle slot', 'action-scheduler' ),
-				'starting'  => __( 'Starting', 'action-scheduler' ),
-				'noCtx'     => __( 'n/a', 'action-scheduler' ),
-				'noCtxWhy'  => __( 'Context unknown: routine logging is disabled', 'action-scheduler' ),
-				'overLimit' => __( 'Over limit', 'action-scheduler' ),
+				'error'      => __( 'Error: %1$s · retrying in %2$ss', 'action-scheduler' ),
+				'paused'     => __( 'Paused while tab is hidden', 'action-scheduler' ),
+				'stalled'    => __( 'Server not responding (try again later by refreshing this view and re-enabling)', 'action-scheduler' ),
+				'idle'       => __( 'Idle slot', 'action-scheduler' ),
+				'starting'   => __( 'Starting', 'action-scheduler' ),
+				'noCtx'      => __( 'n/a', 'action-scheduler' ),
+				'noCtxWhy'   => __( 'Context unknown: routine logging is disabled', 'action-scheduler' ),
+				'overLimit'  => __( 'Over limit', 'action-scheduler' ),
 				/* translators: %s: claim ID. */
-				'claim'     => __( 'Claim #%s', 'action-scheduler' ),
+				'claim'      => __( 'Claim #%s', 'action-scheduler' ),
 				/* translators: %s: human readable duration. */
-				'oldest'    => __( 'Oldest has been waiting %s', 'action-scheduler' ),
-				'none'      => __( 'Nothing waiting', 'action-scheduler' ),
+				'oldest'     => __( 'Oldest has been waiting %s', 'action-scheduler' ),
+				'none'       => __( 'Nothing waiting', 'action-scheduler' ),
 				/* translators: 1: active runner count, 2: allowed runner count. */
-				'runners'   => __( '%1$s active / %2$s allowed', 'action-scheduler' ),
-				'statAllow' => __( 'Allowed runners', 'action-scheduler' ),
-				'statAct'   => __( 'Active runners', 'action-scheduler' ),
-				'statBatch' => __( 'Batch size', 'action-scheduler' ),
-				'statAsync' => __( 'Async runner', 'action-scheduler' ),
-				'statOver'  => __( 'Overrides', 'action-scheduler' ),
-				'on'        => __( 'On', 'action-scheduler' ),
-				'off'       => __( 'Off', 'action-scheduler' ),
-				'default'   => __( 'Default', 'action-scheduler' ),
+				'runners'    => __( '%1$s active / %2$s allowed', 'action-scheduler' ),
+				'statAllow'  => __( 'Allowed runners', 'action-scheduler' ),
+				'statAct'    => __( 'Active runners', 'action-scheduler' ),
+				'statBatch'  => __( 'Batch size', 'action-scheduler' ),
+				'statAsync'  => __( 'Async runner', 'action-scheduler' ),
+				'statOver'   => __( 'Overrides', 'action-scheduler' ),
+				'on'         => __( 'On', 'action-scheduler' ),
+				'off'        => __( 'Off', 'action-scheduler' ),
+				'default'    => __( 'Default', 'action-scheduler' ),
+				'unexpected' => __( 'Unexpected response', 'action-scheduler' ),
+				/* translators: %s: reason polling stopped. */
+				'stopped'    => __( 'Stopped: %s (reload the page to try again)', 'action-scheduler' ),
+				'buckets'    => array(
+					'1m'    => __( '≤ 1 min', 'action-scheduler' ),
+					'10m'   => __( '≤ 10 min', 'action-scheduler' ),
+					'1h'    => __( '≤ 1 hour', 'action-scheduler' ),
+					'1d'    => __( '≤ 1 day', 'action-scheduler' ),
+					'7d'    => __( '≤ 7 days', 'action-scheduler' ),
+					'later' => __( 'Later', 'action-scheduler' ),
+				),
+				'segments'   => array(
+					'complete' => __( 'Complete', 'action-scheduler' ),
+					'failed'   => __( 'Failed', 'action-scheduler' ),
+					'canceled' => __( 'Canceled', 'action-scheduler' ),
+					'running'  => __( 'Running', 'action-scheduler' ),
+					'pending'  => __( 'Claimed, waiting', 'action-scheduler' ),
+				),
 			),
 		);
 

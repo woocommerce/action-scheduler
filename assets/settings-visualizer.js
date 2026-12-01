@@ -10,16 +10,7 @@
 	var i18n = config.i18n;
 	var STORAGE_KEY = 'actionSchedulerVisualizerEnabled';
 	var MIN_POLL = Math.max( 2000, config.minPoll || 2000 );
-
-	/* ---- Settings form: dim the fields while overrides are off. ---- */
-
-	var form = document.getElementById( 'as-settings-form' );
-	var master = document.getElementById( 'as-settings-enabled' );
-	if ( form && master ) {
-		master.addEventListener( 'change', function () {
-			form.classList.toggle( 'as-overrides-off', ! master.checked );
-		} );
-	}
+	var STALL_AFTER = config.stallAfter || 20000;
 
 	/* ---- Helpers ---- */
 
@@ -93,6 +84,8 @@
 	var timer = null;
 	var inFlight = false;
 	var controller = null;
+	var requestId = 0;
+	var watchdog = null;
 
 	var bucketLabels = {
 		'1m': '≤ 1 min',
@@ -137,6 +130,11 @@
 		inFlight = true;
 		controller = window.AbortController ? new AbortController() : null;
 		var started = performance.now();
+		var id = ++requestId;
+
+		// Give up entirely if the server takes too long: see stall().
+		clearTimeout( watchdog );
+		watchdog = setTimeout( stall, STALL_AFTER );
 		var data = new FormData();
 		data.append( 'action', config.action );
 		data.append( '_ajax_nonce', config.nonce );
@@ -153,6 +151,9 @@
 				} );
 			} )
 			.then( function ( json ) {
+				if ( id !== requestId ) {
+					return; // Superseded (e.g. the request stalled, or the visualizer was switched off).
+				}
 				if ( ! json || ! json.success ) {
 					throw new Error( ( json && json.data && json.data.message ) || 'Unexpected response' );
 				}
@@ -162,21 +163,51 @@
 				setStatus( sprintf( i18n.polling, interval / 1000, Math.round( duration ), json.data.query_ms ) );
 			} )
 			.catch( function ( error ) {
-				if ( error && 'AbortError' === error.name ) {
+				if ( id !== requestId || ( error && 'AbortError' === error.name ) ) {
 					return;
 				}
 				interval = nextInterval( performance.now() - started );
 				setStatus( sprintf( i18n.error, error.message, interval / 1000 ), true );
 			} )
 			.then( function () {
+				if ( id !== requestId ) {
+					return;
+				}
+				clearTimeout( watchdog );
 				inFlight = false;
 				controller = null;
 				schedule( interval - ( performance.now() - started ) );
 			} );
 	}
 
+	/**
+	 * The server failed to respond within STALL_AFTER: stop polling altogether rather than adding to its load. The
+	 * last snapshot stays visible (greyed out), and the visualizer is switched off, including for future page loads.
+	 */
+	function stall() {
+		requestId++; // Ignore the outstanding response, should it ever arrive.
+		inFlight = false;
+		clearTimeout( timer );
+		if ( controller ) {
+			controller.abort();
+			controller = null;
+		}
+
+		enabled = false;
+		toggle.checked = false;
+		panel.classList.add( 'is-stalled' );
+		try {
+			window.localStorage.setItem( STORAGE_KEY, '0' );
+		} catch ( e ) {}
+
+		status.classList.add( 'is-error' );
+		status.appendChild( document.createTextNode( ( status.textContent ? ' · ' : '' ) ) );
+		status.appendChild( el( 'strong', { text: i18n.stalled } ) );
+	}
+
 	function setEnabled( on ) {
 		enabled = on;
+		panel.classList.remove( 'is-stalled' );
 		toggle.checked = on;
 		panel.setAttribute( 'data-state', on ? 'on' : 'off' );
 		body.hidden = ! on;
@@ -189,9 +220,13 @@
 			interval = MIN_POLL;
 			poll();
 		} else {
+			requestId++;
+			inFlight = false;
 			clearTimeout( timer );
+			clearTimeout( watchdog );
 			if ( controller ) {
 				controller.abort();
+				controller = null;
 			}
 			setStatus( '' );
 		}

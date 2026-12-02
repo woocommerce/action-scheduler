@@ -704,4 +704,25 @@ class ActionScheduler_ListTable extends ActionScheduler_Abstract_ListTable {
 	protected function get_per_page_option_name() {
 		return str_replace( '-', '_', $this->screen->id ) . '_per_page';
 	}
+
+	/**
+	 * Display the table heading, with a link to the settings screen.
+	 */
+	protected function display_header() {
+		echo '<h1 class="wp-heading-inline">' . esc_html( $this->table_header ) . '</h1>';
+
+		if ( current_user_can( 'manage_options' ) ) {
+			printf(
+				' <a href="%1$s" class="as-settings-link" title="%2$s" aria-label="%2$s" style="text-decoration:none;vertical-align:middle;display:inline-block;margin:0 0 4px 6px;padding-bottom:4px"><span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></a>',
+				esc_url( \Action_Scheduler\Admin\Settings_Page::get_url( \Action_Scheduler\Admin\Settings_Page::get_current_screen_url() ) ),
+				esc_attr__( 'Scheduled Action settings', 'action-scheduler' )
+			);
+		}
+
+		if ( $this->get_request_search_query() ) {
+			/* translators: %s: search query */
+			echo '<span class="subtitle">' . esc_attr( sprintf( __( 'Search results for "%s"', 'action-scheduler' ), $this->get_request_search_query() ) ) . '</span>';
+		}
+		echo '<hr class="wp-header-end">';
+	}
 }

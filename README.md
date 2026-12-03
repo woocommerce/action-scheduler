@@ -37,3 +37,7 @@ The `action_scheduler_schema_tables_exist` filter lets integrations check all ta
 Action Scheduler is developed and maintained by [Automattic](http://automattic.com/) with significant early development completed by [Flightless](https://flightless.us/).
 
 Collaboration is cool. We'd love to work with you to improve Action Scheduler. [Pull Requests](https://github.com/woocommerce/action-scheduler/pulls) welcome.
+
+## Getting help
+
+If you have a question about using Action Scheduler, please ask in the [Action Scheduler support forum](https://wordpress.org/support/plugin/action-scheduler/) on WordPress.org.

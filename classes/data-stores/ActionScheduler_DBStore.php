@@ -669,6 +669,7 @@ AND args = %s
 				'date_compare'          => '<=',
 				'modified'              => null,
 				'modified_compare'      => '<=',
+				'modified_or_scheduled' => false,
 				'group'                 => '',
 				'status'                => '',
 				'claimed'               => null,
@@ -785,10 +786,21 @@ AND args = %s
 		if ( $query['modified'] instanceof \DateTime ) {
 			$modified = clone $query['modified'];
 			$modified->setTimezone( new \DateTimeZone( 'UTC' ) );
-			$date_string  = $modified->format( 'Y-m-d H:i:s' );
-			$comparator   = $this->validate_sql_comparator( $query['modified_compare'] );
-			$sql         .= " AND a.last_attempt_gmt $comparator %s";
-			$sql_params[] = $date_string;
+			$date_string = $modified->format( 'Y-m-d H:i:s' );
+			$comparator  = $this->validate_sql_comparator( $query['modified_compare'] );
+
+			if ( true === $query['modified_or_scheduled'] ) {
+				$default_date = ActionScheduler_StoreSchema::DEFAULT_DATE;
+				$sql         .= " AND (
+					(a.last_attempt_gmt > %s AND a.last_attempt_gmt $comparator %s)
+					OR ((a.last_attempt_gmt IS NULL OR a.last_attempt_gmt = %s)
+						AND a.scheduled_date_gmt > %s AND a.scheduled_date_gmt $comparator %s)
+				)";
+				$sql_params   = array_merge( $sql_params, array( $default_date, $date_string, $default_date, $default_date, $date_string ) );
+			} else {
+				$sql         .= " AND a.last_attempt_gmt $comparator %s";
+				$sql_params[] = $date_string;
+			}
 		}
 
 		if ( true === $query['claimed'] ) {

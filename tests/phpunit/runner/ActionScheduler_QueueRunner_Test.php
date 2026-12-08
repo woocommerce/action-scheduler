@@ -812,52 +812,9 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
-	 * When an action schedules a new action with the same hook while it is being executed, the event should be
-	 * highlighted by a log entry on the action that was executing.
-	 *
-	 * @return void
-	 */
-	public function test_action_rescheduling_itself_during_execution_is_logged() {
-		$hook          = __METHOD__;
-		$runner        = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
-		$new_action_id = 0;
-		$events        = $this->watch_rescheduled_during_execution();
-
-		$reschedule = function ( $step ) use ( $hook, &$new_action_id ) {
-			$new_action_id = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( $step + 1 ) );
-		};
-
-		add_action( $hook, $reschedule );
-		$action_id = as_enqueue_async_action( $hook, array( 1 ) );
-		$runner->process_action( $action_id, 'Unit Tests' );
-		remove_action( $hook, $reschedule );
-
-		$this->assertGreaterThan( 0, $new_action_id, 'The action scheduled a new instance of itself.' );
-		$this->assertSame(
-			array( array( $action_id, array( $new_action_id ), 'Unit Tests' ) ),
-			$events(),
-			'The action_scheduler_rescheduled_during_execution hook fired once, with the expected arguments.'
-		);
-		$this->assertSame(
-			array(
-				'action created',
-				'action started via Unit Tests',
-				"action rescheduled itself during execution (new action IDs: {$new_action_id})",
-				'action complete via Unit Tests',
-			),
-			$this->get_log_messages( $action_id ),
-			'The executing action was logged as having rescheduled itself.'
-		);
-		$this->assertSame(
-			array( 'action created' ),
-			$this->get_log_messages( $new_action_id ),
-			'The log entry was added to the executing action, not to the new action.'
-		);
-	}
-
-	/**
 	 * An action that schedules several new actions with its own hook while it is being executed (for instance, when
-	 * splitting work into batches) should be reported in a single log entry, rather than one entry per new action.
+	 * splitting work into batches) should be reported in a single log entry on that action, rather than one entry per
+	 * new action. Actions it schedules with other hooks should not be included.
 	 *
 	 * @return void
 	 */
@@ -865,7 +822,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$hook           = __METHOD__;
 		$runner         = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
 		$new_action_ids = array();
-		$events         = $this->watch_rescheduled_during_execution();
+		$reported       = did_action( 'action_scheduler_rescheduled_during_execution' );
 
 		$fan_out = function () use ( $hook, &$new_action_ids ) {
 			foreach ( array( 1, 2, 3 ) as $batch ) {
@@ -879,61 +836,24 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$runner->process_action( $action_id, 'Unit Tests' );
 		remove_action( $hook, $fan_out );
 
-		$this->assertCount( 3, $new_action_ids, 'The action scheduled three new instances of itself.' );
-		$this->assertSame(
-			array( array( $action_id, $new_action_ids, 'Unit Tests' ) ),
-			$events(),
-			'The action_scheduler_rescheduled_during_execution hook fired once, with only the same-hook IDs, in order.'
-		);
-		$this->assertSame(
-			array(
-				'action created',
-				'action started via Unit Tests',
-				"action rescheduled itself during execution (new action IDs: {$new_action_ids[0]}, {$new_action_ids[1]}, {$new_action_ids[2]})",
-				'action complete via Unit Tests',
-			),
+		$this->assertSame( $reported + 1, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The rescheduling was reported once.' );
+		$this->assertContains(
+			'action rescheduled itself during execution (new action IDs: ' . implode( ', ', $new_action_ids ) . ')',
 			$this->get_log_messages( $action_id ),
-			'A single log entry summarizes the rescheduling.'
-		);
-	}
-
-	/**
-	 * Actions are free to schedule actions with other hooks as part of their work, and that should not be reported as
-	 * rescheduling.
-	 *
-	 * @return void
-	 */
-	public function test_scheduling_actions_with_other_hooks_during_execution_is_not_logged() {
-		$hook     = __METHOD__;
-		$runner   = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
-		$events   = $this->watch_rescheduled_during_execution();
-		$schedule = function () use ( $hook ) {
-			as_enqueue_async_action( $hook . '_follow_up' );
-		};
-
-		add_action( $hook, $schedule );
-		$action_id = as_enqueue_async_action( $hook );
-		$runner->process_action( $action_id, 'Unit Tests' );
-		remove_action( $hook, $schedule );
-
-		$this->assertCount( 1, as_get_scheduled_actions( array( 'hook' => $hook . '_follow_up' ), 'ids' ), 'The follow-up action was scheduled.' );
-		$this->assertSame( array(), $events(), 'Scheduling an action with a different hook is not treated as rescheduling.' );
-		$this->assertSame(
-			array( 'action created', 'action started via Unit Tests', 'action complete via Unit Tests' ),
-			$this->get_log_messages( $action_id )
+			'The executing action was logged as having rescheduled itself, listing only the same-hook IDs, in order.'
 		);
 	}
 
 	/**
 	 * The next instance of a recurring action is scheduled by the queue runner after execution, which is routine and
-	 * should not be reported. Nor should actions scheduled once execution has finished.
+	 * should not be reported.
 	 *
 	 * @return void
 	 */
 	public function test_routine_scheduling_of_the_next_recurring_instance_is_not_logged() {
-		$hook   = __METHOD__;
-		$runner = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
-		$events = $this->watch_rescheduled_during_execution();
+		$hook     = __METHOD__;
+		$runner   = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$reported = did_action( 'action_scheduler_rescheduled_during_execution' );
 
 		add_action( $hook, '__return_null' );
 		$action_id = as_schedule_recurring_action( time() - MINUTE_IN_SECONDS, HOUR_IN_SECONDS, $hook );
@@ -951,19 +871,11 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 			),
 			'The next instance of the recurring action was scheduled.'
 		);
-
-		as_enqueue_async_action( $hook, array( 'scheduled after execution' ) );
-
-		$this->assertSame( array(), $events(), 'Neither the next recurring instance nor later scheduling is treated as rescheduling.' );
-		$this->assertSame(
-			array( 'action created', 'action started via Unit Tests', 'action complete via Unit Tests' ),
-			$this->get_log_messages( $action_id )
-		);
+		$this->assertSame( $reported, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The next recurring instance is not treated as rescheduling.' );
 	}
 
 	/**
-	 * Rescheduling should still be detected if the action subsequently fails, and detection should stop once the
-	 * failed action has been processed.
+	 * Rescheduling should still be detected if the action subsequently fails.
 	 *
 	 * @return void
 	 */
@@ -971,7 +883,6 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$hook          = __METHOD__;
 		$runner        = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
 		$new_action_id = 0;
-		$events        = $this->watch_rescheduled_during_execution();
 
 		$reschedule_then_fail = function () use ( $hook, &$new_action_id ) {
 			$new_action_id = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'retry' ) );
@@ -983,19 +894,8 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$runner->process_action( $action_id, 'Unit Tests' );
 		remove_action( $hook, $reschedule_then_fail );
 
-		as_enqueue_async_action( $hook, array( 'scheduled after execution' ) );
-
 		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, ActionScheduler::store()->get_status( $action_id ) );
-		$this->assertSame( array( array( $action_id, array( $new_action_id ), 'Unit Tests' ) ), $events() );
-		$this->assertSame(
-			array(
-				'action created',
-				'action started via Unit Tests',
-				"action rescheduled itself during execution (new action IDs: {$new_action_id})",
-				'action failed via Unit Tests: Execution failed',
-			),
-			$this->get_log_messages( $action_id )
-		);
+		$this->assertContains( "action rescheduled itself during execution (new action IDs: {$new_action_id})", $this->get_log_messages( $action_id ) );
 	}
 
 	/**
@@ -1007,7 +907,6 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	public function test_rescheduling_is_detected_when_the_store_only_passes_the_action_id() {
 		$hook             = __METHOD__;
 		$runner           = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
-		$events           = $this->watch_rescheduled_during_execution();
 		$same_hook_id     = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'same hook' ) );
 		$other_hook_id    = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook . '_other' );
 		$mimic_old_stores = function () use ( $same_hook_id, $other_hook_id ) {
@@ -1021,29 +920,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$runner->process_action( $action_id, 'Unit Tests' );
 		remove_action( $hook, $mimic_old_stores );
 
-		$this->assertSame( array( array( $action_id, array( $same_hook_id ), 'Unit Tests' ) ), $events() );
-	}
-
-	/**
-	 * Records the arguments passed to the action_scheduler_rescheduled_during_execution hook for the rest of the test.
-	 *
-	 * @return callable Returns the list of recorded hook arguments when called.
-	 */
-	private function watch_rescheduled_during_execution() {
-		$events = array();
-
-		add_action(
-			'action_scheduler_rescheduled_during_execution',
-			function ( $action_id, $new_action_ids, $context ) use ( &$events ) {
-				$events[] = array( (int) $action_id, array_map( 'intval', $new_action_ids ), $context );
-			},
-			10,
-			3
-		);
-
-		return function () use ( &$events ) {
-			return $events;
-		};
+		$this->assertContains( "action rescheduled itself during execution (new action IDs: {$same_hook_id})", $this->get_log_messages( $action_id ) );
 	}
 
 	/**

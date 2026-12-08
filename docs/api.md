@@ -202,6 +202,8 @@ add_action( 'my_plugin_process_post', function ( $post_id ) {
 } );
 ```
 
+If a matching action is pending, for example another recurring action with the same hook, it is canceled as usual and the running action is still rescheduled: the call does not stop both. The running action is only stopped if no matching call made while it runs finds a pending action to cancel.
+
 This only applies to the action being run by the current request: actions that are running in other requests are not affected. It is available since Action Scheduler 4.3.0, which can be checked with `as_supports( 'unschedule_running_recurring_action' )`.
 
 ### Return value
@@ -226,7 +228,7 @@ as_unschedule_all_actions( $hook, $args, $group )
 - **$args** (array) Arguments passed to callbacks when the hook triggers. Default: _`array()`_.
 - **$group** (string) The group the job is assigned to. Default: _''_.
 
-As with `as_unschedule_action()`, calling this while a matching recurring or cron action is running in the same request stops the next instance of that action from being scheduled.
+As with `as_unschedule_action()`, if this finds no matching pending actions while a matching recurring or cron action is running in the same request, the next instance of that action is not scheduled.
 
 ### Return value
 
@@ -333,7 +335,7 @@ Currently supported:
 - `'large_args'` - Indicates that action args may be up to 65,535 characters long when encoded as JSON (previously 8,000). Available since 4.3.0. Until the database update that widens the relevant column has run, the 8,000 character limit still applies.
 - `'schema_tables_exist'` - Indicates support for the `action_scheduler_schema_tables_exist` filter, which can override the combined existence result for all tables in a schema. Available since 4.3.0; see [Custom Table Existence Checks](/perf/#custom-table-existence-checks).
 - `'uninstall_bootstrap'` - Indicates that Action Scheduler skips its runtime scheduling (the `action_scheduler_run_queue` cron event, the async request dispatcher and the housekeeping action) when it is initialized from a plugin's `uninstall.php`.
-- `'unschedule_running_recurring_action'` - Indicates that calling `as_unschedule_action()` or `as_unschedule_all_actions()` while a matching recurring or cron action is running in the same request (for example, from its own callback) stops the next instance of that action from being scheduled.
+- `'unschedule_running_recurring_action'` - Indicates that when `as_unschedule_action()` or `as_unschedule_all_actions()` finds no matching pending action while a matching recurring or cron action is running in the same request (for example, when called from its own callback), the next instance of that action is not scheduled.
 
 ### Return value
 

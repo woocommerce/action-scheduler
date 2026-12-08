@@ -84,11 +84,12 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		 * exceptions (and an exception thrown from a catch block cannot be caught by a later catch block in the *same*
 		 * structure).
 		 */
-		$valid_action           = true;
-		$rescheduled            = false;
-		$reschedule_error       = null;
-		$unschedule_listener    = null;
-		$recurrence_unscheduled = false;
+		$valid_action               = true;
+		$rescheduled                = false;
+		$reschedule_error           = null;
+		$unschedule_listener        = null;
+		$recurrence_unscheduled     = false;
+		$pending_action_unscheduled = false;
 		try {
 			try {
 				do_action( 'action_scheduler_before_execute', $action_id, $context );
@@ -109,11 +110,24 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 				}
 
 				if ( $action->get_schedule()->is_recurring() ) {
-					// Notice if the action is unscheduled while it runs, as its next instance does not exist yet.
-					$unschedule_listener = function ( $hook, $args = null, $group = '' ) use ( $action, &$recurrence_unscheduled ) {
-						if ( $this->unschedule_request_matches_action( $action, $hook, $args, $group ) ) {
-							$recurrence_unscheduled = true;
+					/*
+					 * The next instance of this action does not exist until it has run, so a request to unschedule it
+					 * while it runs (such as from its own callback) finds no pending instance to cancel. Treat such a
+					 * request as unscheduling this action instead. If a matching request does find a pending action,
+					 * such as another recurring action with the same hook, that action is canceled as it always was and
+					 * this one is still rescheduled, rather than both being unscheduled.
+					 */
+					$unschedule_listener = function ( $hook, $args = null, $group = '' ) use ( $action, &$recurrence_unscheduled, &$pending_action_unscheduled ) {
+						if ( ! $this->unschedule_request_matches_action( $action, $hook, $args, $group ) ) {
+							return;
 						}
+
+						if ( $this->unschedule_request_matches_pending_action( $hook, $args, $group ) ) {
+							$pending_action_unscheduled = true;
+						}
+
+						// Once any matching request has found a pending action to cancel, this action is rescheduled as usual.
+						$recurrence_unscheduled = ! $pending_action_unscheduled;
 					};
 					add_action( 'action_scheduler_before_unschedule', $unschedule_listener, 10, 3 );
 				}
@@ -190,6 +204,30 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		}
 
 		return ! is_array( $args ) || wp_json_encode( $args ) === wp_json_encode( $action->get_args() );
+	}
+
+	/**
+	 * Determines if a request to unschedule actions (made via as_unschedule_action() or as_unschedule_all_actions())
+	 * matches any pending action, which the request will then unschedule.
+	 *
+	 * @param mixed $hook  The hook to match. An empty value matches any hook.
+	 * @param mixed $args  The args to match. A non-array value matches any args.
+	 * @param mixed $group The group to match. An empty value matches any group.
+	 *
+	 * @return bool
+	 */
+	private function unschedule_request_matches_pending_action( $hook, $args, $group ) {
+		$query = array(
+			'hook'   => empty( $hook ) ? '' : $hook,
+			'group'  => empty( $group ) ? '' : $group,
+			'status' => ActionScheduler_Store::STATUS_PENDING,
+		);
+
+		if ( is_array( $args ) ) {
+			$query['args'] = $args;
+		}
+
+		return null !== $this->store->query_action( $query );
 	}
 
 	/**

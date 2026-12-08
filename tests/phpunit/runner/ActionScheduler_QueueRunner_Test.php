@@ -583,6 +583,48 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * If a request to unschedule the running recurring action finds a matching pending action, such as another recurring
+	 * action with the same hook, that pending action should be unscheduled as before, and the running action should
+	 * still be rescheduled (rather than both being unscheduled).
+	 *
+	 * @dataProvider provide_unschedule_callbacks
+	 *
+	 * @param callable $unschedule Unschedules the running action, given its hook, args and group.
+	 *
+	 * @return void
+	 */
+	public function test_recurring_action_is_rescheduled_when_a_matching_pending_action_is_unscheduled_during_execution( $unschedule ) {
+		$store           = ActionScheduler::store();
+		$runner          = ActionScheduler_Mocker::get_queue_runner( $store );
+		$hook            = md5( wp_rand() );
+		$args            = array( 'post_id' => 123 );
+		$group           = 'unschedule-during-execution';
+		$action_id       = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook, $args, $group );
+		$other_action_id = as_schedule_recurring_action( as_get_datetime_object( '+1 day' )->getTimestamp(), DAY_IN_SECONDS, $hook, $args, $group );
+
+		$callback = function () use ( $unschedule, $hook, $args, $group ) {
+			$unschedule( $hook, $args, $group );
+		};
+
+		add_action( $hook, $callback );
+		$runner->process_action( $action_id );
+		remove_action( $hook, $callback );
+
+		$pending_action_ids = as_get_scheduled_actions(
+			array(
+				'hook'   => $hook,
+				'status' => ActionScheduler_Store::STATUS_PENDING,
+			),
+			'ids'
+		);
+
+		$this->assertEquals( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $other_action_id ), 'The matching pending action should have been unscheduled.' );
+		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
+		$this->assertCount( 1, $pending_action_ids, 'The next instance of the running action should have been scheduled.' );
+		$this->assertNotContains( 'This action was unscheduled while it was running. A new instance will not be scheduled.', $this->get_log_messages( $action_id ) );
+	}
+
+	/**
 	 * Unscheduling actions that do not match the running recurring action (in the same way that they would not match
 	 * a pending instance of it) should not stop its next instance from being scheduled.
 	 *
@@ -1143,11 +1185,6 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
-	 * Unschedule the queue runner cron event scheduled while bootstrapping the test suite.
-	 *
-	 * @return void
-	 */
-	/**
 	 * Returns the messages logged for the specified action.
 	 *
 	 * @param int $action_id Action ID.
@@ -1163,6 +1200,11 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		);
 	}
 
+	/**
+	 * Unschedule the queue runner cron event scheduled while bootstrapping the test suite.
+	 *
+	 * @return void
+	 */
 	private function clear_queue_runner_cron_event() {
 		wp_clear_scheduled_hook( ActionScheduler_QueueRunner::WP_CRON_HOOK, array( 'WP Cron' ) );
 		wp_clear_scheduled_hook( ActionScheduler_QueueRunner::WP_CRON_HOOK );

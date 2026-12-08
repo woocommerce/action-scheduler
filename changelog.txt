@@ -1,7 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
-* Add - Stop a recurring or cron action from being rescheduled when `as_unschedule_action()` or `as_unschedule_all_actions()` is called for it while it is running (for example, from its own callback), add the `action_scheduler_before_unschedule` hook, and add `as_supports( 'unschedule_running_recurring_action' )` so host plugins can detect it.
+* Add - Stop a recurring or cron action from being rescheduled when `as_unschedule_action()` or `as_unschedule_all_actions()` is called for it while it is running (for example, from its own callback) and finds no pending action to cancel instead, add the `action_scheduler_before_unschedule` hook, and add `as_supports( 'unschedule_running_recurring_action' )` so host plugins can detect it.
 * Fix - Stop `wp action-scheduler run` from leaving a row in the claims table each time it finds no due actions.
 * Fix - Prevent a fatal error when a non-recurring action fails after another process has deleted it.
 * Fix - Stop the queue runner when a claim cannot be created (for example, because the claims table is missing), rather than running unclaimed actions and looping over already-finished ones.

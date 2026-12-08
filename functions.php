@@ -260,8 +260,9 @@ function as_schedule_cron_action( $timestamp, $schedule, $hook, $args = array(),
  * then the following instance will never be scheduled (or exist), which is effectively the same as being unscheduled
  * by this method also.
  *
- * When called while a matching recurring or cron action is being run in the same request (for example, from within
- * the action's own callback), the next instance of that action will not be scheduled once it finishes running.
+ * If no matching pending action is found while a matching recurring or cron action is being run in the same request
+ * (for example, when this is called from within the action's own callback), the next instance of that action will not
+ * be scheduled once it finishes running instead.
  *
  * @param string $hook The hook that the job will trigger.
  * @param array  $args Args that would have been passed to the job.
@@ -278,8 +279,8 @@ function as_unschedule_action( $hook, $args = array(), $group = '' ) {
 	 * Fires before pending actions are unscheduled by as_unschedule_action() or as_unschedule_all_actions().
 	 *
 	 * Action Scheduler uses this to stop a recurring or cron action from being rescheduled, when it is unscheduled
-	 * while it is being run in the same request. Note that as_unschedule_all_actions() may fire this more than once
-	 * with the same criteria.
+	 * while it is being run in the same request and there is no matching pending action to unschedule instead. Note
+	 * that as_unschedule_all_actions() may fire this more than once with the same criteria.
 	 *
 	 * @since 4.3.0
 	 *
@@ -326,8 +327,9 @@ function as_unschedule_action( $hook, $args = array(), $group = '' ) {
 /**
  * Cancel all occurrences of a scheduled action.
  *
- * When called while a matching recurring or cron action is being run in the same request (for example, from within
- * the action's own callback), the next instance of that action will not be scheduled once it finishes running.
+ * If no matching pending actions are found while a matching recurring or cron action is being run in the same request
+ * (for example, when this is called from within the action's own callback), the next instance of that action will not
+ * be scheduled once it finishes running instead.
  *
  * @param string $hook The hook that the job will trigger.
  * @param array  $args Args that would have been passed to the job.

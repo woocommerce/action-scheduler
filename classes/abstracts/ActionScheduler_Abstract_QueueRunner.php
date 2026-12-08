@@ -108,19 +108,14 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 
 				$this->store->log_execution( $action_id );
 
-				/*
-				 * While the callback runs, any action stored with the same hook was scheduled by the action itself (or by
-				 * code reacting to it). Their IDs are collected so they can be reported together once the callback is done,
-				 * rather than once per new action.
-				 */
+				// Collect the same-hook actions stored while the callback runs, to report them together once it finishes.
 				$rescheduled_action_ids = array();
 				$reschedule_detection   = function ( $new_action_id, $new_action = null ) use ( $action, &$rescheduled_action_ids ) {
-					// Stores that predate the second hook argument only pass the action ID.
-					if ( ! $new_action instanceof ActionScheduler_Action ) {
+					if ( ! ( $new_action instanceof ActionScheduler_Action ) ) {
 						$new_action = $this->store->fetch_action( $new_action_id );
 					}
 
-					if ( $new_action instanceof ActionScheduler_Action && $new_action->get_hook() === $action->get_hook() ) {
+					if ( ! ( $new_action instanceof ActionScheduler_NullAction ) && $new_action->get_hook() === $action->get_hook() ) {
 						$rescheduled_action_ids[] = (int) $new_action_id;
 					}
 				};
@@ -129,8 +124,6 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 				try {
 					$action->execute();
 				} finally {
-					// Stop detecting as soon as the callback returns or throws, so that the routine scheduling of a
-					// recurring action's next instance (below) is not reported.
 					remove_action( 'action_scheduler_stored_action', $reschedule_detection, 10 );
 
 					if ( ! empty( $rescheduled_action_ids ) ) {

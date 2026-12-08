@@ -834,19 +834,66 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertGreaterThan( 0, $new_action_id, 'The action scheduled a new instance of itself.' );
 		$this->assertSame(
-			array( array( $action_id, $new_action_id, 'Unit Tests' ) ),
+			array( array( $action_id, array( $new_action_id ), 'Unit Tests' ) ),
 			$events(),
 			'The action_scheduler_rescheduled_during_execution hook fired once, with the expected arguments.'
 		);
-		$this->assertContains(
-			"action rescheduled itself during execution (new action ID: {$new_action_id})",
+		$this->assertSame(
+			array(
+				'action created',
+				'action started via Unit Tests',
+				"action rescheduled itself during execution (new action ID: {$new_action_id})",
+				'action complete via Unit Tests',
+			),
 			$this->get_log_messages( $action_id ),
 			'The executing action was logged as having rescheduled itself.'
 		);
-		$this->assertNotContains(
-			"action rescheduled itself during execution (new action ID: {$new_action_id})",
+		$this->assertSame(
+			array( 'action created' ),
 			$this->get_log_messages( $new_action_id ),
 			'The log entry was added to the executing action, not to the new action.'
+		);
+	}
+
+	/**
+	 * An action that schedules several new actions with its own hook while it is being executed (for instance, when
+	 * splitting work into batches) should be reported in a single log entry, rather than one entry per new action.
+	 *
+	 * @return void
+	 */
+	public function test_action_rescheduling_itself_several_times_is_logged_once() {
+		$hook           = __METHOD__;
+		$runner         = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$new_action_ids = array();
+		$events         = $this->watch_rescheduled_during_execution();
+
+		$fan_out = function () use ( $hook, &$new_action_ids ) {
+			foreach ( array( 1, 2, 3 ) as $batch ) {
+				$new_action_ids[] = as_enqueue_async_action( $hook, array( $batch ) );
+				as_enqueue_async_action( $hook . '_other', array( $batch ) );
+			}
+		};
+
+		add_action( $hook, $fan_out );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $fan_out );
+
+		$this->assertCount( 3, $new_action_ids, 'The action scheduled three new instances of itself.' );
+		$this->assertSame(
+			array( array( $action_id, $new_action_ids, 'Unit Tests' ) ),
+			$events(),
+			'The action_scheduler_rescheduled_during_execution hook fired once, with only the same-hook IDs, in order.'
+		);
+		$this->assertSame(
+			array(
+				'action created',
+				'action started via Unit Tests',
+				"action rescheduled itself 3 times during execution (first new action ID: {$new_action_ids[0]}, last new action ID: {$new_action_ids[2]})",
+				'action complete via Unit Tests',
+			),
+			$this->get_log_messages( $action_id ),
+			'A single log entry summarizes the rescheduling.'
 		);
 	}
 
@@ -939,7 +986,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		as_enqueue_async_action( $hook, array( 'scheduled after execution' ) );
 
 		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, ActionScheduler::store()->get_status( $action_id ) );
-		$this->assertSame( array( array( $action_id, $new_action_id, 'Unit Tests' ) ), $events() );
+		$this->assertSame( array( array( $action_id, array( $new_action_id ), 'Unit Tests' ) ), $events() );
 		$this->assertSame(
 			array(
 				'action created',
@@ -974,7 +1021,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$runner->process_action( $action_id, 'Unit Tests' );
 		remove_action( $hook, $mimic_old_stores );
 
-		$this->assertSame( array( array( $action_id, $same_hook_id, 'Unit Tests' ) ), $events() );
+		$this->assertSame( array( array( $action_id, array( $same_hook_id ), 'Unit Tests' ) ), $events() );
 	}
 
 	/**
@@ -987,8 +1034,8 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		add_action(
 			'action_scheduler_rescheduled_during_execution',
-			function ( $action_id, $new_action_id, $context ) use ( &$events ) {
-				$events[] = array( (int) $action_id, (int) $new_action_id, $context );
+			function ( $action_id, $new_action_ids, $context ) use ( &$events ) {
+				$events[] = array( (int) $action_id, array_map( 'intval', $new_action_ids ), $context );
 			},
 			10,
 			3

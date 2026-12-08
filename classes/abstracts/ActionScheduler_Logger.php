@@ -211,14 +211,40 @@ abstract class ActionScheduler_Logger {
 	}
 
 	/**
-	 * Log that an action scheduled a new action with the same hook while it was being executed.
+	 * Log that an action scheduled one or more new actions with the same hook while it was being executed.
 	 *
-	 * @param int $action_id     ID of the action being executed.
-	 * @param int $new_action_id ID of the newly scheduled action.
+	 * A single entry is written however many actions were scheduled.
+	 *
+	 * @param int   $action_id      ID of the action that was executed.
+	 * @param int[] $new_action_ids IDs of the newly scheduled actions, in the order they were scheduled.
 	 */
-	public function log_rescheduled_during_execution( $action_id, $new_action_id ) {
-		/* translators: %d: ID of the newly scheduled action */
-		$this->log( $action_id, sprintf( __( 'action rescheduled itself during execution (new action ID: %d)', 'action-scheduler' ), $new_action_id ) );
+	public function log_rescheduled_during_execution( $action_id, $new_action_ids ) {
+		$new_action_ids = array_values( array_map( 'intval', (array) $new_action_ids ) );
+		$count          = count( $new_action_ids );
+
+		if ( 0 === $count ) {
+			return;
+		}
+
+		if ( 1 === $count ) {
+			/* translators: %d: ID of the newly scheduled action */
+			$message = sprintf( __( 'action rescheduled itself during execution (new action ID: %d)', 'action-scheduler' ), $new_action_ids[0] );
+		} else {
+			$message = sprintf(
+				/* translators: 1: number of newly scheduled actions, 2: ID of the first newly scheduled action, 3: ID of the last newly scheduled action */
+				_n(
+					'action rescheduled itself %1$d time during execution (first new action ID: %2$d, last new action ID: %3$d)',
+					'action rescheduled itself %1$d times during execution (first new action ID: %2$d, last new action ID: %3$d)',
+					$count,
+					'action-scheduler'
+				),
+				$count,
+				$new_action_ids[0],
+				$new_action_ids[ $count - 1 ]
+			);
+		}
+
+		$this->log( $action_id, $message );
 	}
 
 	/**

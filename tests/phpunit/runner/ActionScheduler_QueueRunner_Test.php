@@ -35,6 +35,58 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertEquals( 5, $actions_run );
 	}
 
+	/**
+	 * If a claim cannot be recorded, the runner should stop without executing anything, rather than running unclaimed
+	 * actions (or looping over already-finished ones) indefinitely.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/419
+	 */
+	public function test_run_stops_when_claim_cannot_be_recorded() {
+		global $wpdb;
+
+		$store    = ActionScheduler::store();
+		$runner   = ActionScheduler_Mocker::get_queue_runner( $store );
+		$mock     = new MockAction();
+		$hook     = md5( wp_rand() );
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 day ago' ) );
+		$attempts = 0;
+
+		add_action( $hook, array( $mock, 'action' ) );
+		$store->save_action( new ActionScheduler_Action( $hook, array( 'pending' ), $schedule ) );
+		$store->mark_complete( $store->save_action( new ActionScheduler_Action( $hook, array( 'completed' ), $schedule ) ) );
+
+		// Count execution attempts, and stop the runner after a few of them so that a regression fails rather than hangs.
+		$count_attempts = function () use ( &$attempts ) {
+			++$attempts;
+		};
+		$cap_attempts   = function ( $exceeded ) use ( &$attempts ) {
+			return $exceeded || $attempts >= 10;
+		};
+		add_action( 'action_scheduler_before_execute', $count_attempts );
+		add_filter( 'action_scheduler_maximum_execution_time_likely_to_be_exceeded', $cap_attempts );
+
+		$claims_table                 = $wpdb->actionscheduler_claims;
+		$wpdb->actionscheduler_claims = $wpdb->prefix . 'actionscheduler_missing_claims_table';
+		$suppress_errors              = $wpdb->suppress_errors( true );
+		$exception                    = null;
+
+		try {
+			$runner->run();
+		} catch ( RuntimeException $e ) {
+			$exception = $e;
+		} finally {
+			$wpdb->actionscheduler_claims = $claims_table;
+			$wpdb->suppress_errors( $suppress_errors );
+			remove_action( 'action_scheduler_before_execute', $count_attempts );
+			remove_filter( 'action_scheduler_maximum_execution_time_likely_to_be_exceeded', $cap_attempts );
+			remove_action( $hook, array( $mock, 'action' ) );
+		}
+
+		$this->assertInstanceOf( RuntimeException::class, $exception, 'The runner should stop with an exception.' );
+		$this->assertSame( 0, $attempts, 'No actions should be attempted.' );
+		$this->assertSame( 0, $mock->get_call_count(), 'The pending action should not run.' );
+	}
+
 	public function test_run_with_future_actions() {
 		$store  = ActionScheduler::store();
 		$runner = ActionScheduler_Mocker::get_queue_runner( $store );
@@ -341,6 +393,58 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertInstanceOf( ActionScheduler_NullSchedule::class, $action->get_schedule() );
 
 		$store->delete_action( $action_id );
+	}
+
+	/**
+	 * If an action fails and the store then cannot mark it as failed, because another process deleted the action or
+	 * already marked it as failed, the error is logged instead of escalating into a fatal error.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/970
+	 *
+	 * @return void
+	 */
+	public function test_action_that_cannot_be_marked_as_failed_does_not_cause_a_fatal_error() {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_970_' . md5( wp_rand() );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 minute ago' ) ) ) );
+
+		$callback = function () {
+			throw new Exception( 'Simulated failure of the action callback.' );
+		};
+
+		// Make the query that marks the action as failed update no rows, as it does when another process got there first.
+		$update_no_rows = function ( $sql ) use ( $action_id ) {
+			global $wpdb;
+
+			if ( 0 !== strpos( $sql, "UPDATE `{$wpdb->actionscheduler_actions}` SET `status` = 'failed'" ) ) {
+				return $sql;
+			}
+
+			return str_replace( "WHERE `action_id` = {$action_id}", 'WHERE `action_id` = 0', $sql );
+		};
+
+		$execution_error     = null;
+		$on_failed_execution = function ( $failed_action_id, $e ) use ( &$execution_error ) {
+			$execution_error = $e;
+		};
+
+		$error_capture    = tmpfile();
+		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		add_action( $hook, $callback );
+		add_filter( 'query', $update_no_rows );
+		add_action( 'action_scheduler_failed_execution', $on_failed_execution, 10, 2 );
+
+		ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+
+		remove_action( $hook, $callback );
+		remove_filter( 'query', $update_no_rows );
+		remove_action( 'action_scheduler_failed_execution', $on_failed_execution, 10 );
+		ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		$this->assertInstanceOf( Exception::class, $execution_error, 'The action_scheduler_failed_execution hook still fires.' );
+		$this->assertEquals( 'Simulated failure of the action callback.', $execution_error->getPrevious()->getMessage(), 'The hook receives the error raised by the action, not the one raised while marking it as failed.' );
+		$this->assertStringContainsString( "Caught exception while marking action {$action_id} as failed: Unidentified action {$action_id}", stream_get_contents( $error_capture ) );
 	}
 
 	/**

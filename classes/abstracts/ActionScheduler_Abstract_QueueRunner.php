@@ -85,6 +85,8 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		 * structure).
 		 */
 		$valid_action           = true;
+		$rescheduled            = false;
+		$reschedule_error       = null;
 		$unschedule_listener    = null;
 		$recurrence_unscheduled = false;
 		try {
@@ -121,6 +123,23 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 
 				do_action( 'action_scheduler_after_execute', $action_id, $action, $context );
 
+				/*
+				 * Schedule the next instance of a recurring action while this one is still in progress, so there is never
+				 * a moment where neither is pending or in progress. Otherwise, code that checks for an existing action
+				 * before scheduling one (such as as_has_scheduled_action(), or unique actions) can find nothing and
+				 * create a duplicate.
+				 */
+				if ( $action->get_schedule()->is_recurring() ) {
+					$rescheduled = true;
+
+					try {
+						$this->schedule_next_instance_unless_unscheduled( $action, $action_id, $recurrence_unscheduled );
+					} catch ( Throwable $e ) {
+						// The action ran successfully, so it should still be marked complete. The error is re-thrown below.
+						$reschedule_error = $e;
+					}
+				}
+
 				$this->store->mark_complete( $action_id );
 			} catch ( Throwable $e ) {
 				// Throwable is defined when executing under PHP 7.0 and up. We convert it to an exception, for
@@ -138,15 +157,13 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 			}
 		}
 
-		if ( isset( $action ) && is_a( $action, 'ActionScheduler_Action' ) && $action->get_schedule()->is_recurring() ) {
-			if ( $recurrence_unscheduled ) {
-				ActionScheduler_Logger::instance()->log(
-					$action_id,
-					__( 'This action was unscheduled while it was running. A new instance will not be scheduled.', 'action-scheduler' )
-				);
-			} else {
-				$this->schedule_next_instance( $action, $action_id );
-			}
+		// Failed actions are rescheduled only after being marked as failed, as schedule_next_instance() relies on that.
+		if ( ! $rescheduled && isset( $action ) && ( $action instanceof ActionScheduler_Action ) && $action->get_schedule()->is_recurring() ) {
+			$this->schedule_next_instance_unless_unscheduled( $action, $action_id, $recurrence_unscheduled );
+		}
+
+		if ( null !== $reschedule_error ) {
+			throw $reschedule_error;
 		}
 	}
 
@@ -225,7 +242,19 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	 */
 	private function handle_action_error( $action_id, $e, $context, $valid_action ) {
 		if ( $valid_action ) {
-			$this->store->mark_failure( $action_id );
+			try {
+				$this->store->mark_failure( $action_id );
+			} catch ( Exception $mark_failure_exception ) {
+				// Another process may have deleted the action, or already marked it as failed.
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				error_log(
+					sprintf(
+						'Caught exception while marking action %1$d as failed: %2$s',
+						$action_id,
+						$mark_failure_exception->getMessage()
+					)
+				);
+			}
 			/**
 			 * Runs when action execution fails.
 			 *
@@ -271,6 +300,26 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		} catch ( Exception $e ) {
 			do_action( 'action_scheduler_failed_to_schedule_next_instance', $action_id, $e, $action );
 		}
+	}
+
+	/**
+	 * Schedules the next instance of a recurring action, unless the action was unscheduled while it was running.
+	 *
+	 * @param ActionScheduler_Action $action      Action.
+	 * @param int                    $action_id   Action ID.
+	 * @param bool                   $unscheduled If the action was unscheduled while it was running.
+	 */
+	private function schedule_next_instance_unless_unscheduled( ActionScheduler_Action $action, $action_id, $unscheduled ) {
+		if ( $unscheduled ) {
+			ActionScheduler_Logger::instance()->log(
+				$action_id,
+				__( 'This action was unscheduled while it was running. A new instance will not be scheduled.', 'action-scheduler' )
+			);
+
+			return;
+		}
+
+		$this->schedule_next_instance( $action, $action_id );
 	}
 
 	/**

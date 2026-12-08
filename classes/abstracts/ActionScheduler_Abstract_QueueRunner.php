@@ -108,8 +108,22 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 
 				$this->store->log_execution( $action_id );
 
+				/*
+				 * While the callback runs, any action stored with the same hook was scheduled by the action itself (or by
+				 * code reacting to it). Their IDs are collected so they can be reported together once the callback is done,
+				 * rather than once per new action.
+				 */
 				$rescheduled_action_ids = array();
-				$reschedule_detection   = $this->get_reschedule_detection_callback( $action, $rescheduled_action_ids );
+				$reschedule_detection   = function ( $new_action_id, $new_action = null ) use ( $action, &$rescheduled_action_ids ) {
+					// Stores that predate the second hook argument only pass the action ID.
+					if ( ! $new_action instanceof ActionScheduler_Action ) {
+						$new_action = $this->store->fetch_action( $new_action_id );
+					}
+
+					if ( $new_action instanceof ActionScheduler_Action && $new_action->get_hook() === $action->get_hook() ) {
+						$rescheduled_action_ids[] = (int) $new_action_id;
+					}
+				};
 				add_action( 'action_scheduler_stored_action', $reschedule_detection, 10, 2 );
 
 				try {
@@ -174,34 +188,6 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		if ( null !== $reschedule_error ) {
 			throw $reschedule_error;
 		}
-	}
-
-	/**
-	 * Returns a callback that detects when the action being executed reschedules itself.
-	 *
-	 * The callback is attached to `action_scheduler_stored_action` only while the action's callback runs, so any action
-	 * stored with the same hook during that time was scheduled by the action itself (or by code reacting to it). This is
-	 * distinct from the routine scheduling of the next instance of a recurring action, which happens after execution.
-	 *
-	 * The IDs of those actions are collected, rather than reported one by one, so that an action which schedules many
-	 * new instances of itself is reported once.
-	 *
-	 * @param ActionScheduler_Action $action                 The action being executed.
-	 * @param int[]                  $rescheduled_action_ids Receives the IDs of the actions stored with the same hook.
-	 *
-	 * @return Closure
-	 */
-	private function get_reschedule_detection_callback( ActionScheduler_Action $action, array &$rescheduled_action_ids ) {
-		return function ( $new_action_id, $new_action = null ) use ( $action, &$rescheduled_action_ids ) {
-			// Stores that predate the second hook argument only pass the action ID.
-			if ( ! $new_action instanceof ActionScheduler_Action ) {
-				$new_action = $this->store->fetch_action( $new_action_id );
-			}
-
-			if ( $new_action instanceof ActionScheduler_Action && $new_action->get_hook() === $action->get_hook() ) {
-				$rescheduled_action_ids[] = (int) $new_action_id;
-			}
-		};
 	}
 
 	/**

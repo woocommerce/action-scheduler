@@ -842,7 +842,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 			array(
 				'action created',
 				'action started via Unit Tests',
-				"action rescheduled itself during execution (new action ID: {$new_action_id})",
+				"action rescheduled itself during execution (new action IDs: {$new_action_id})",
 				'action complete via Unit Tests',
 			),
 			$this->get_log_messages( $action_id ),
@@ -889,7 +889,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 			array(
 				'action created',
 				'action started via Unit Tests',
-				"action rescheduled itself 3 times during execution (first new action ID: {$new_action_ids[0]}, last new action ID: {$new_action_ids[2]})",
+				"action rescheduled itself during execution (new action IDs: {$new_action_ids[0]}, {$new_action_ids[1]}, {$new_action_ids[2]})",
 				'action complete via Unit Tests',
 			),
 			$this->get_log_messages( $action_id ),
@@ -991,7 +991,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 			array(
 				'action created',
 				'action started via Unit Tests',
-				"action rescheduled itself during execution (new action ID: {$new_action_id})",
+				"action rescheduled itself during execution (new action IDs: {$new_action_id})",
 				'action failed via Unit Tests: Execution failed',
 			),
 			$this->get_log_messages( $action_id )

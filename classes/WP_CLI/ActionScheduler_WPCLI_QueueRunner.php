@@ -104,6 +104,11 @@ class ActionScheduler_WPCLI_QueueRunner extends ActionScheduler_Abstract_QueueRu
 		$this->monitor->attach( $this->claim );
 		$this->actions = $this->claim->get_actions();
 
+		// run() releases the claim, but it is not called when there is nothing to run, so release the empty claim here.
+		if ( 0 === count( $this->actions ) ) {
+			$this->store->release_claim( $this->claim );
+		}
+
 		return count( $this->actions );
 	}
 

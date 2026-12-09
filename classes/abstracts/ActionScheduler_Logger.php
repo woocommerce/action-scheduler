@@ -219,12 +219,12 @@ abstract class ActionScheduler_Logger {
 	 * @param int[] $new_action_ids IDs of the newly scheduled actions, in the order they were scheduled.
 	 */
 	public function log_rescheduled_during_execution( $action_id, $new_action_ids ) {
-		if ( empty( $new_action_ids ) ) {
+		if ( ! is_array( $new_action_ids ) || empty( $new_action_ids ) ) {
 			return;
 		}
 
 		/* translators: %s: comma separated list of the IDs of the newly scheduled actions */
-		$message = sprintf( __( 'action rescheduled itself during execution (new action IDs: %s)', 'action-scheduler' ), implode( ', ', array_map( 'intval', (array) $new_action_ids ) ) );
+		$message = sprintf( __( 'action rescheduled itself during execution (new action IDs: %s)', 'action-scheduler' ), implode( ', ', array_map( 'intval', $new_action_ids ) ) );
 		$this->log( $action_id, $message );
 	}
 

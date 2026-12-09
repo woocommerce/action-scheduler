@@ -241,24 +241,50 @@ class ActionScheduler_HybridStore extends Store {
 	 * migrate them immediately, then ask the primary store for the
 	 * canonical claim.
 	 *
+	 * When claiming by group, the group may exist in only one of the two
+	 * stores (for example, groups first used after the migration began exist
+	 * only in the primary store). An exception is only thrown if the group
+	 * exists in neither.
+	 *
 	 * @param int           $max_actions Maximum number of actions to claim.
 	 * @param null|DateTime $before_date Latest timestamp of actions to claim.
 	 * @param string[]      $hooks Hook of actions to claim.
 	 * @param string        $group Group of actions to claim.
 	 *
 	 * @return ActionScheduler_ActionClaim
+	 * @throws InvalidArgumentException When the group does not exist in either store.
 	 */
 	public function stake_claim( $max_actions = 10, ?DateTime $before_date = null, $hooks = array(), $group = '' ) {
-		$claim = $this->secondary_store->stake_claim( $max_actions, $before_date, $hooks, $group );
+		$secondary_claim = null;
 
-		$claimed_actions = $claim->get_actions();
-		if ( ! empty( $claimed_actions ) ) {
-			$this->migrate( $claimed_actions );
+		try {
+			$secondary_claim = $this->secondary_store->stake_claim( $max_actions, $before_date, $hooks, $group );
+		} catch ( InvalidArgumentException $exception ) {
+			// The group may be unknown to the secondary store but exist in the primary store.
+			if ( empty( $group ) ) {
+				throw $exception;
+			}
 		}
 
-		$this->secondary_store->release_claim( $claim );
+		if ( null !== $secondary_claim ) {
+			$claimed_actions = $secondary_claim->get_actions();
+			if ( ! empty( $claimed_actions ) ) {
+				$this->migrate( $claimed_actions );
+			}
 
-		return $this->primary_store->stake_claim( $max_actions, $before_date, $hooks, $group );
+			$this->secondary_store->release_claim( $secondary_claim );
+		}
+
+		try {
+			return $this->primary_store->stake_claim( $max_actions, $before_date, $hooks, $group );
+		} catch ( InvalidArgumentException $exception ) {
+			if ( empty( $group ) || null === $secondary_claim ) {
+				throw $exception;
+			}
+
+			// The group exists in the secondary store, but none of its actions were eligible to be claimed.
+			return new ActionScheduler_ActionClaim( '', array() );
+		}
 	}
 
 	/**

@@ -2,6 +2,10 @@
 
 = 4.3.0 - xxxx-xx-xx =
 * Enhancement - Collapse long action arguments on the Scheduled Actions screen behind an expandable summary, so that a single action with large arguments no longer stretches its row far down the page.
+* Dev - Tested against WordPress 7.2.
+* Add - Log when an action schedules new actions with its own hook while it is running, to help spot unintended rescheduling.
+* Dev - Add the `action_scheduler_rescheduled_during_execution` hook, fired after an action that scheduled new actions with its own hook has run.
+* Dev - Pass the stored action to the `action_scheduler_stored_action` hook as a second argument.
 * Fix - Stop `wp action-scheduler run` from leaving a row in the claims table each time it finds no due actions.
 * Fix - Prevent a fatal error when a non-recurring action fails after another process has deleted it.
 * Fix - Stop the queue runner when a claim cannot be created (for example, because the claims table is missing), rather than running unclaimed actions and looping over already-finished ones.

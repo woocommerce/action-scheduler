@@ -72,6 +72,7 @@ abstract class ActionScheduler_Logger {
 		add_action( 'action_scheduler_unexpected_shutdown', array( $this, 'log_unexpected_shutdown' ), 10, 2 );
 		add_action( 'action_scheduler_reset_action', array( $this, 'log_reset_action' ), 10, 1 );
 		add_action( 'action_scheduler_execution_ignored', array( $this, 'log_ignored_action' ), 10, 2 );
+		add_action( 'action_scheduler_rescheduled_during_execution', array( $this, 'log_rescheduled_during_execution' ), 10, 2 );
 		add_action( 'action_scheduler_failed_fetch_action', array( $this, 'log_failed_fetch_action' ), 10, 2 );
 		add_action( 'action_scheduler_failed_to_schedule_next_instance', array( $this, 'log_failed_schedule_next_instance' ), 10, 2 );
 		add_action( 'action_scheduler_bulk_cancel_actions', array( $this, 'bulk_log_cancel_actions' ), 10, 1 );
@@ -206,6 +207,24 @@ abstract class ActionScheduler_Logger {
 		} else {
 			$message = __( 'action ignored', 'action-scheduler' );
 		}
+		$this->log( $action_id, $message );
+	}
+
+	/**
+	 * Log that an action scheduled one or more new actions with the same hook while it was being executed.
+	 *
+	 * A single entry is written however many actions were scheduled.
+	 *
+	 * @param int   $action_id      ID of the action that was executed.
+	 * @param int[] $new_action_ids IDs of the newly scheduled actions, in the order they were scheduled.
+	 */
+	public function log_rescheduled_during_execution( $action_id, $new_action_ids ) {
+		if ( ! is_array( $new_action_ids ) || empty( $new_action_ids ) ) {
+			return;
+		}
+
+		/* translators: %s: comma separated list of the IDs of the newly scheduled actions */
+		$message = sprintf( __( 'action rescheduled itself during execution (new action IDs: %s)', 'action-scheduler' ), implode( ', ', array_map( 'intval', $new_action_ids ) ) );
 		$this->log( $action_id, $message );
 	}
 

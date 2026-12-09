@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Dev - Update the "Tested up to" header to WordPress 7.2.
 * Add - Log when an action schedules new actions with its own hook while it is running, to help spot unintended rescheduling.
 * Dev - Add the `action_scheduler_rescheduled_during_execution` hook, fired after an action that scheduled new actions with its own hook has run.
 * Dev - Pass the stored action to the `action_scheduler_stored_action` hook as a second argument.

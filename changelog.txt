@@ -1,6 +1,9 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Add - Log when an action schedules new actions with its own hook while it is running, to help spot unintended rescheduling.
+* Dev - Add the `action_scheduler_rescheduled_during_execution` hook, fired after an action that scheduled new actions with its own hook has run.
+* Dev - Pass the stored action to the `action_scheduler_stored_action` hook as a second argument.
 * Fix - Stop `wp action-scheduler run` from leaving a row in the claims table each time it finds no due actions.
 * Fix - Prevent a fatal error when a non-recurring action fails after another process has deleted it.
 * Fix - Stop the queue runner when a claim cannot be created (for example, because the claims table is missing), rather than running unclaimed actions and looping over already-finished ones.
@@ -29,7 +32,6 @@
 * Fix - Report the number of completed actions correctly in `wp action-scheduler run` when its output is not sent to a terminal, for instance when it runs from the system scheduler, instead of always reporting zero.
 * Fix - Make `--free-memory-on` in `wp action-scheduler run` count actions across all batches, instead of restarting with each batch (memory was never freed when the batch size was smaller than the `--free-memory-on` value).
 * Dev - Add the `action_scheduler_runner_item_processed` hook, fired by the WP-CLI queue runner and the migration runner. Memory freeing during WP-CLI runs now listens to it instead of `action_scheduler/progress_tick`, so removing `ActionScheduler_DataController::maybe_free_memory` from `action_scheduler/progress_tick` no longer disables it.
-* Add - Write a log entry when an action schedules new actions with the same hook while it is running, to help spot unintended rescheduling. A single entry is written however many actions it schedules. The new `action_scheduler_rescheduled_during_execution` hook fires at the same time, and the `action_scheduler_stored_action` hook now also receives the stored action.
 
 = 4.2.0 - 2026-09-16 =
 * Fix - Enforce unique action inserts atomically and release stale uniqueness keys during scheduled cleanup.

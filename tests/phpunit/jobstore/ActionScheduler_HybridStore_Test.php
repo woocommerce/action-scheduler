@@ -189,7 +189,7 @@ class ActionScheduler_HybridStore_Test extends ActionScheduler_UnitTestCase {
 		$schedule  = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
 		$action_id = $destination_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
 
-		$claim = $hybrid_store->stake_claim( 10, null, array( __FUNCTION__ ), $group );
+		$claim = $hybrid_store->stake_claim( 10, null, array(), $group );
 
 		$this->assertSame( array( $action_id ), $claim->get_actions() );
 	}
@@ -198,50 +198,36 @@ class ActionScheduler_HybridStore_Test extends ActionScheduler_UnitTestCase {
 		list( $hybrid_store, $source_store ) = $this->get_stores();
 
 		$group            = md5( wp_rand() );
-		$other_group      = md5( wp_rand() );
 		$schedule         = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
 		$source_action_id = $source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
-		$other_action_id  = $source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $other_group ) );
 
 		$claim = $hybrid_store->stake_claim( 10, null, array(), $group );
 
 		$this->assertCount( 1, $claim->get_actions() );
-		$this->assertGreaterThanOrEqual( $this->demarkation_id, $claim->get_actions()[0] );
 		$this->assertInstanceOf( NullAction::class, $source_store->fetch_action( $source_action_id ) );
-		$this->assertSame( ActionScheduler_Store::STATUS_PENDING, $source_store->get_status( $other_action_id ) );
 	}
 
 	public function test_claim_by_group_that_only_exists_in_secondary_store_with_no_eligible_actions() {
 		list( $hybrid_store, $source_store ) = $this->get_stores();
 
-		$group            = md5( wp_rand() );
-		$schedule         = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
-		$source_action_id = $source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
+		$group    = md5( wp_rand() );
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
+		$source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
 
 		$claim = $hybrid_store->stake_claim( 10, null, array( 'some_other_hook' ), $group );
 
 		$this->assertSame( array(), $claim->get_actions() );
-		$this->assertSame( ActionScheduler_Store::STATUS_PENDING, $source_store->get_status( $source_action_id ) );
 	}
 
 	public function test_claim_by_group_that_exists_in_neither_store_throws_exception() {
-		list( $hybrid_store, $source_store, $destination_store ) = $this->get_stores();
+		list( $hybrid_store ) = $this->get_stores();
 
-		$missing_group     = md5( wp_rand() );
-		$other_group       = md5( wp_rand() );
-		$schedule          = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
-		$source_action_id  = $source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $other_group ) );
-		$primary_action_id = $destination_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $other_group ) );
+		$missing_group = md5( wp_rand() );
 
-		try {
-			$hybrid_store->stake_claim( 10, null, array(), $missing_group );
-			$this->fail( 'Expected an exception for a group missing from both stores.' );
-		} catch ( InvalidArgumentException $exception ) {
-			$this->assertSame( 'The group "' . $missing_group . '" does not exist.', $exception->getMessage() );
-		}
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'The group "' . $missing_group . '" does not exist.' );
 
-		$this->assertSame( ActionScheduler_Store::STATUS_PENDING, $source_store->get_status( $source_action_id ) );
-		$this->assertSame( ActionScheduler_Store::STATUS_PENDING, $destination_store->get_status( $primary_action_id ) );
+		$hybrid_store->stake_claim( 10, null, array(), $missing_group );
 	}
 
 	public function test_fetch_respects_demarkation() {

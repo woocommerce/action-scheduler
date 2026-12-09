@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Enhancement - Collapse long action arguments on the Scheduled Actions screen behind an expandable summary, so that a single action with large arguments no longer stretches its row far down the page.
 * Dev - Tested against WordPress 7.2.
 * Add - Log when an action schedules new actions with its own hook while it is running, to help spot unintended rescheduling.
 * Dev - Add the `action_scheduler_rescheduled_during_execution` hook, fired after an action that scheduled new actions with its own hook has run.

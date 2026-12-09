@@ -822,7 +822,6 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$hook           = __METHOD__;
 		$runner         = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
 		$new_action_ids = array();
-		$reported       = did_action( 'action_scheduler_rescheduled_during_execution' );
 
 		$fan_out = function () use ( $hook, &$new_action_ids ) {
 			foreach ( array( 1, 2, 3 ) as $batch ) {
@@ -836,7 +835,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$runner->process_action( $action_id, 'Unit Tests' );
 		remove_action( $hook, $fan_out );
 
-		$this->assertSame( $reported + 1, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The rescheduling was reported once.' );
+		$this->assertSame( 1, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The rescheduling was reported once.' );
 		$this->assertContains(
 			'action rescheduled itself during execution (new action IDs: ' . implode( ', ', $new_action_ids ) . ')',
 			$this->get_log_messages( $action_id ),
@@ -851,9 +850,8 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	 * @return void
 	 */
 	public function test_routine_scheduling_of_the_next_recurring_instance_is_not_logged() {
-		$hook     = __METHOD__;
-		$runner   = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
-		$reported = did_action( 'action_scheduler_rescheduled_during_execution' );
+		$hook   = __METHOD__;
+		$runner = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
 
 		add_action( $hook, '__return_null' );
 		$action_id = as_schedule_recurring_action( time() - MINUTE_IN_SECONDS, HOUR_IN_SECONDS, $hook );
@@ -871,7 +869,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 			),
 			'The next instance of the recurring action was scheduled.'
 		);
-		$this->assertSame( $reported, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The next recurring instance is not treated as rescheduling.' );
+		$this->assertSame( 0, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The next recurring instance is not treated as rescheduling.' );
 	}
 
 	/**

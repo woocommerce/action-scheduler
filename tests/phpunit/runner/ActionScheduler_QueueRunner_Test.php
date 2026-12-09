@@ -35,6 +35,58 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertEquals( 5, $actions_run );
 	}
 
+	/**
+	 * If a claim cannot be recorded, the runner should stop without executing anything, rather than running unclaimed
+	 * actions (or looping over already-finished ones) indefinitely.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/419
+	 */
+	public function test_run_stops_when_claim_cannot_be_recorded() {
+		global $wpdb;
+
+		$store    = ActionScheduler::store();
+		$runner   = ActionScheduler_Mocker::get_queue_runner( $store );
+		$mock     = new MockAction();
+		$hook     = md5( wp_rand() );
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 day ago' ) );
+		$attempts = 0;
+
+		add_action( $hook, array( $mock, 'action' ) );
+		$store->save_action( new ActionScheduler_Action( $hook, array( 'pending' ), $schedule ) );
+		$store->mark_complete( $store->save_action( new ActionScheduler_Action( $hook, array( 'completed' ), $schedule ) ) );
+
+		// Count execution attempts, and stop the runner after a few of them so that a regression fails rather than hangs.
+		$count_attempts = function () use ( &$attempts ) {
+			++$attempts;
+		};
+		$cap_attempts   = function ( $exceeded ) use ( &$attempts ) {
+			return $exceeded || $attempts >= 10;
+		};
+		add_action( 'action_scheduler_before_execute', $count_attempts );
+		add_filter( 'action_scheduler_maximum_execution_time_likely_to_be_exceeded', $cap_attempts );
+
+		$claims_table                 = $wpdb->actionscheduler_claims;
+		$wpdb->actionscheduler_claims = $wpdb->prefix . 'actionscheduler_missing_claims_table';
+		$suppress_errors              = $wpdb->suppress_errors( true );
+		$exception                    = null;
+
+		try {
+			$runner->run();
+		} catch ( RuntimeException $e ) {
+			$exception = $e;
+		} finally {
+			$wpdb->actionscheduler_claims = $claims_table;
+			$wpdb->suppress_errors( $suppress_errors );
+			remove_action( 'action_scheduler_before_execute', $count_attempts );
+			remove_filter( 'action_scheduler_maximum_execution_time_likely_to_be_exceeded', $cap_attempts );
+			remove_action( $hook, array( $mock, 'action' ) );
+		}
+
+		$this->assertInstanceOf( RuntimeException::class, $exception, 'The runner should stop with an exception.' );
+		$this->assertSame( 0, $attempts, 'No actions should be attempted.' );
+		$this->assertSame( 0, $mock->get_call_count(), 'The pending action should not run.' );
+	}
+
 	public function test_run_with_future_actions() {
 		$store  = ActionScheduler::store();
 		$runner = ActionScheduler_Mocker::get_queue_runner( $store );
@@ -344,6 +396,58 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * If an action fails and the store then cannot mark it as failed, because another process deleted the action or
+	 * already marked it as failed, the error is logged instead of escalating into a fatal error.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/970
+	 *
+	 * @return void
+	 */
+	public function test_action_that_cannot_be_marked_as_failed_does_not_cause_a_fatal_error() {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_970_' . md5( wp_rand() );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 minute ago' ) ) ) );
+
+		$callback = function () {
+			throw new Exception( 'Simulated failure of the action callback.' );
+		};
+
+		// Make the query that marks the action as failed update no rows, as it does when another process got there first.
+		$update_no_rows = function ( $sql ) use ( $action_id ) {
+			global $wpdb;
+
+			if ( 0 !== strpos( $sql, "UPDATE `{$wpdb->actionscheduler_actions}` SET `status` = 'failed'" ) ) {
+				return $sql;
+			}
+
+			return str_replace( "WHERE `action_id` = {$action_id}", 'WHERE `action_id` = 0', $sql );
+		};
+
+		$execution_error     = null;
+		$on_failed_execution = function ( $failed_action_id, $e ) use ( &$execution_error ) {
+			$execution_error = $e;
+		};
+
+		$error_capture    = tmpfile();
+		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		add_action( $hook, $callback );
+		add_filter( 'query', $update_no_rows );
+		add_action( 'action_scheduler_failed_execution', $on_failed_execution, 10, 2 );
+
+		ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+
+		remove_action( $hook, $callback );
+		remove_filter( 'query', $update_no_rows );
+		remove_action( 'action_scheduler_failed_execution', $on_failed_execution, 10 );
+		ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		$this->assertInstanceOf( Exception::class, $execution_error, 'The action_scheduler_failed_execution hook still fires.' );
+		$this->assertEquals( 'Simulated failure of the action callback.', $execution_error->getPrevious()->getMessage(), 'The hook receives the error raised by the action, not the one raised while marking it as failed.' );
+		$this->assertStringContainsString( "Caught exception while marking action {$action_id} as failed: Unidentified action {$action_id}", stream_get_contents( $error_capture ) );
+	}
+
+	/**
 	 * If a recurring action continually fails, it will not be re-scheduled. However, a hook makes it possible to
 	 * exempt specific actions from this behavior (without impacting other unrelated recurring actions).
 	 *
@@ -648,5 +752,358 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		remove_action( 'bar', $bar );
 		remove_action( 'baz', $baz );
 		remove_action( 'foobar', $foobar );
+	}
+
+	/**
+	 * Test that init() sets up the WP Cron event and the async request dispatcher.
+	 */
+	public function test_init_sets_up_cron_and_async_dispatch() {
+		$runner = ActionScheduler_Mocker::get_queue_runner();
+		$this->clear_queue_runner_cron_event();
+
+		$runner->init();
+
+		$this->assertNotFalse(
+			wp_next_scheduled( ActionScheduler_QueueRunner::WP_CRON_HOOK, array( 'WP Cron' ) ),
+			'The WP Cron event to run the queue should be scheduled.'
+		);
+		$this->assertNotFalse(
+			has_action( 'shutdown', array( $runner, 'maybe_dispatch_async_request' ) ),
+			'The async request dispatcher should be hooked into shutdown.'
+		);
+	}
+
+	/**
+	 * Test that init() sets up no queue callback, cron event or shutdown callback during a plugin uninstall.
+	 *
+	 * WordPress deletes the host plugin's files later in the same request, so anything that runs after
+	 * that point would fatal on the missing classes, and the cron event would outlive the code that serves it.
+	 */
+	public function test_init_skips_cron_and_async_dispatch_when_uninstalling() {
+		$runner       = ActionScheduler_Mocker::get_queue_runner();
+		$run_callback = array( ActionScheduler_QueueRunner::instance(), 'run' );
+		$priority     = has_action( ActionScheduler_QueueRunner::WP_CRON_HOOK, $run_callback );
+		$this->clear_queue_runner_cron_event();
+		remove_action( ActionScheduler_QueueRunner::WP_CRON_HOOK, $run_callback, $priority );
+		$was_uninstalling = $this->set_uninstalling( true );
+
+		try {
+			$runner->init();
+
+			$this->assertFalse(
+				has_action( ActionScheduler_QueueRunner::WP_CRON_HOOK, $run_callback ),
+				'The queue runner should not be hooked into the WP Cron hook during an uninstall.'
+			);
+			$this->assertFalse(
+				wp_next_scheduled( ActionScheduler_QueueRunner::WP_CRON_HOOK, array( 'WP Cron' ) ),
+				'No WP Cron event should be scheduled during an uninstall.'
+			);
+			$this->assertFalse(
+				has_action( 'shutdown', array( $runner, 'maybe_dispatch_async_request' ) ),
+				'The async request dispatcher should not be hooked into shutdown during an uninstall.'
+			);
+		} finally {
+			$this->set_uninstalling( $was_uninstalling );
+
+			if ( false !== $priority ) {
+				add_action( ActionScheduler_QueueRunner::WP_CRON_HOOK, $run_callback, $priority );
+			}
+		}
+	}
+
+	/**
+	 * An action that schedules several new actions with its own hook while it is being executed (for instance, when
+	 * splitting work into batches) should be reported in a single log entry on that action, rather than one entry per
+	 * new action. Actions it schedules with other hooks should not be included.
+	 *
+	 * @return void
+	 */
+	public function test_action_rescheduling_itself_several_times_is_logged_once() {
+		$hook           = __METHOD__;
+		$runner         = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$new_action_ids = array();
+
+		$fan_out = function () use ( $hook, &$new_action_ids ) {
+			foreach ( array( 1, 2, 3 ) as $batch ) {
+				$new_action_ids[] = as_enqueue_async_action( $hook, array( $batch ) );
+				as_enqueue_async_action( $hook . '_other', array( $batch ) );
+			}
+		};
+
+		add_action( $hook, $fan_out );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $fan_out );
+
+		$this->assertSame( 1, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The rescheduling was reported once.' );
+		$this->assertContains(
+			'action rescheduled itself during execution (new action IDs: ' . implode( ', ', $new_action_ids ) . ')',
+			$this->get_log_messages( $action_id ),
+			'The executing action was logged as having rescheduled itself, listing only the same-hook IDs, in order.'
+		);
+	}
+
+	/**
+	 * The next instance of a recurring action is scheduled by the queue runner after execution, which is routine and
+	 * should not be reported.
+	 *
+	 * @return void
+	 */
+	public function test_routine_scheduling_of_the_next_recurring_instance_is_not_logged() {
+		$hook   = __METHOD__;
+		$runner = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+
+		add_action( $hook, '__return_null' );
+		$action_id = as_schedule_recurring_action( time() - MINUTE_IN_SECONDS, HOUR_IN_SECONDS, $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, '__return_null' );
+
+		$this->assertCount(
+			1,
+			as_get_scheduled_actions(
+				array(
+					'hook'   => $hook,
+					'status' => ActionScheduler_Store::STATUS_PENDING,
+				),
+				'ids'
+			),
+			'The next instance of the recurring action was scheduled.'
+		);
+		$this->assertSame( 0, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The next recurring instance is not treated as rescheduling.' );
+	}
+
+	/**
+	 * Rescheduling should still be detected if the action subsequently fails.
+	 *
+	 * @return void
+	 */
+	public function test_action_rescheduling_itself_before_failing_is_logged() {
+		$hook          = __METHOD__;
+		$runner        = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$new_action_id = 0;
+
+		$reschedule_then_fail = function () use ( $hook, &$new_action_id ) {
+			$new_action_id = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'retry' ) );
+			throw new Exception( 'Execution failed' );
+		};
+
+		add_action( $hook, $reschedule_then_fail );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $reschedule_then_fail );
+
+		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, ActionScheduler::store()->get_status( $action_id ) );
+		$this->assertContains( "action rescheduled itself during execution (new action IDs: {$new_action_id})", $this->get_log_messages( $action_id ) );
+	}
+
+	/**
+	 * Custom stores may only pass the action ID to the action_scheduler_stored_action hook, in which case the stored
+	 * action should be fetched in order to compare hooks.
+	 *
+	 * @return void
+	 */
+	public function test_rescheduling_is_detected_when_the_store_only_passes_the_action_id() {
+		$hook             = __METHOD__;
+		$runner           = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$same_hook_id     = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'same hook' ) );
+		$other_hook_id    = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook . '_other' );
+		$mimic_old_stores = function () use ( $same_hook_id, $other_hook_id ) {
+			foreach ( array( $other_hook_id, $same_hook_id ) as $stored_action_id ) {
+				do_action( 'action_scheduler_stored_action', $stored_action_id ); // phpcs:ignore WooCommerce.Commenting.CommentHooks -- Invoke an existing hook, not a new declaration.
+			}
+		};
+
+		add_action( $hook, $mimic_old_stores );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $mimic_old_stores );
+
+		$this->assertContains( "action rescheduled itself during execution (new action IDs: {$same_hook_id})", $this->get_log_messages( $action_id ) );
+	}
+
+	/**
+	 * Detection runs inside the store's save routine, so if fetching the stored action throws, that should not cause
+	 * the action being executed to fail.
+	 *
+	 * @return void
+	 */
+	public function test_failure_to_fetch_a_stored_action_does_not_fail_the_running_action() {
+		$hook          = __METHOD__;
+		$unfetchable   = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'unfetchable' ) );
+		$store         = new class( $unfetchable ) extends ActionScheduler_DBStore {
+			/**
+			 * @var int ID of the action that cannot be fetched.
+			 */
+			private $unfetchable;
+
+			/**
+			 * @param int $unfetchable ID of the action that cannot be fetched.
+			 */
+			public function __construct( $unfetchable ) {
+				$this->unfetchable = $unfetchable;
+			}
+
+			/**
+			 * @param int $action_id Action ID.
+			 *
+			 * @return ActionScheduler_Action
+			 * @throws RuntimeException When asked for the unfetchable action.
+			 */
+			public function fetch_action( $action_id ) {
+				if ( (int) $action_id === $this->unfetchable ) {
+					throw new RuntimeException( 'Unable to fetch action.' );
+				}
+
+				return parent::fetch_action( $action_id );
+			}
+		};
+		$runner        = ActionScheduler_Mocker::get_queue_runner( $store );
+		$mimic_storage = function () use ( $unfetchable ) {
+			do_action( 'action_scheduler_stored_action', $unfetchable ); // phpcs:ignore WooCommerce.Commenting.CommentHooks -- Invoke an existing hook, not a new declaration.
+		};
+
+		add_action( $hook, $mimic_storage );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $mimic_storage );
+
+		$this->assertSame( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
+		$this->assertSame( 0, did_action( 'action_scheduler_rescheduled_during_execution' ), 'An action that cannot be fetched is not reported.' );
+	}
+
+	/**
+	 * Returns the log messages recorded for an action, oldest first.
+	 *
+	 * @param int $action_id Action ID.
+	 *
+	 * @return string[]
+	 */
+	private function get_log_messages( $action_id ) {
+		return array_map(
+			function ( $entry ) {
+				return $entry->get_message();
+			},
+			ActionScheduler_Logger::instance()->get_logs( $action_id )
+		);
+	}
+
+	/**
+	 * When a recurring action completes, its next instance should already exist. Otherwise, code that checks for an
+	 * existing action before scheduling one (a common pattern on `init`) can find nothing and create a duplicate.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/698
+	 */
+	public function test_next_instance_of_recurring_action_exists_before_completion() {
+		$hook      = 'as_test_698_' . md5( wp_rand() );
+		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 minute ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+		$found     = null;
+
+		add_action( $hook, '__return_null' );
+
+		// Simulate concurrent requests, which try to schedule the same action at the moment the current one completes.
+		$on_complete = function ( $completed_action_id ) use ( $action_id, $hook, &$found ) {
+			if ( $completed_action_id !== $action_id ) {
+				return;
+			}
+
+			$found = as_has_scheduled_action( $hook );
+
+			if ( ! $found ) {
+				as_schedule_recurring_action( time(), HOUR_IN_SECONDS, $hook );
+			}
+
+			as_schedule_recurring_action( time(), HOUR_IN_SECONDS, $hook, array(), '', true );
+		};
+
+		add_action( 'action_scheduler_completed_action', $on_complete );
+		ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() )->run();
+		remove_action( 'action_scheduler_completed_action', $on_complete );
+
+		$this->assertTrue( $found, 'The next instance exists by the time the current action is marked complete.' );
+		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, ActionScheduler::store()->get_status( $action_id ) );
+		$this->assertCount(
+			1,
+			as_get_scheduled_actions(
+				array(
+					'hook'   => $hook,
+					'status' => ActionScheduler_Store::STATUS_PENDING,
+				),
+				'ids'
+			),
+			'Exactly one pending instance of the recurring action exists.'
+		);
+	}
+
+	/**
+	 * If the action cannot be marked as complete after its next instance was scheduled, it is marked as failed, but a
+	 * second instance must not be scheduled.
+	 */
+	public function test_recurring_action_is_rescheduled_once_if_marking_complete_fails() {
+		$hook      = 'as_test_698_' . md5( wp_rand() );
+		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 minute ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+		add_action( $hook, '__return_null' );
+
+		$on_complete = function ( $completed_action_id ) use ( $action_id ) {
+			if ( $completed_action_id === $action_id ) {
+				throw new Exception( 'Simulated failure while marking the action as complete.' );
+			}
+		};
+
+		add_action( 'action_scheduler_completed_action', $on_complete );
+		ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() )->run();
+		remove_action( 'action_scheduler_completed_action', $on_complete );
+
+		$this->assertEquals( ActionScheduler_Store::STATUS_FAILED, ActionScheduler::store()->get_status( $action_id ) );
+		$this->assertCount(
+			1,
+			as_get_scheduled_actions(
+				array(
+					'hook'   => $hook,
+					'status' => ActionScheduler_Store::STATUS_PENDING,
+				),
+				'ids'
+			),
+			'Exactly one pending instance of the recurring action exists.'
+		);
+	}
+
+	/**
+	 * A recurring action that ran successfully is still marked complete if scheduling its next instance raises an
+	 * error. As before, the error is not swallowed.
+	 */
+	public function test_recurring_action_is_marked_complete_if_rescheduling_errors() {
+		$store     = ActionScheduler::store();
+		$hook      = 'as_test_698_' . md5( wp_rand() );
+		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 minute ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+		$error     = null;
+
+		add_action( $hook, '__return_null' );
+
+		$runner = new class( $store ) extends ActionScheduler_QueueRunner {
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed
+			protected function schedule_next_instance( ActionScheduler_Action $action, $action_id ) {
+				throw new Error( 'Simulated error while scheduling the next instance.' );
+			}
+		};
+
+		try {
+			$runner->process_action( $action_id );
+		} catch ( Error $e ) {
+			$error = $e;
+		}
+
+		$this->assertInstanceOf( Error::class, $error, 'The error raised while scheduling the next instance is re-thrown.' );
+		$this->assertEquals( 'Simulated error while scheduling the next instance.', $error->getMessage() );
+		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ), 'The action is marked complete.' );
+	}
+
+	/**
+	 * Unschedule the queue runner cron event scheduled while bootstrapping the test suite.
+	 *
+	 * @return void
+	 */
+	private function clear_queue_runner_cron_event() {
+		wp_clear_scheduled_hook( ActionScheduler_QueueRunner::WP_CRON_HOOK, array( 'WP Cron' ) );
+		wp_clear_scheduled_hook( ActionScheduler_QueueRunner::WP_CRON_HOOK );
 	}
 }

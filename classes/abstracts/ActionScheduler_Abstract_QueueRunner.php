@@ -84,7 +84,9 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		 * exceptions (and an exception thrown from a catch block cannot be caught by a later catch block in the *same*
 		 * structure).
 		 */
-		$valid_action = true;
+		$valid_action     = true;
+		$rescheduled      = false;
+		$reschedule_error = null;
 		try {
 			try {
 				do_action( 'action_scheduler_before_execute', $action_id, $context );
@@ -105,9 +107,63 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 				}
 
 				$this->store->log_execution( $action_id );
-				$action->execute();
+
+				// Collect the same-hook actions stored while the callback runs, to report them together once it finishes.
+				$rescheduled_action_ids = array();
+				$reschedule_detection   = function ( $new_action_id, $new_action = null ) use ( $action, &$rescheduled_action_ids ) {
+					if ( ! ( $new_action instanceof ActionScheduler_Action ) ) {
+						// This runs inside the store's save routine, so a failed lookup must not turn into a failure to schedule.
+						try {
+							$new_action = $this->store->fetch_action( $new_action_id );
+						} catch ( Throwable $e ) {
+							return;
+						}
+					}
+
+					if ( ! ( $new_action instanceof ActionScheduler_NullAction ) && $new_action->get_hook() === $action->get_hook() ) {
+						$rescheduled_action_ids[] = (int) $new_action_id;
+					}
+				};
+				add_action( 'action_scheduler_stored_action', $reschedule_detection, 10, 2 );
+
+				try {
+					$action->execute();
+				} finally {
+					remove_action( 'action_scheduler_stored_action', $reschedule_detection, 10 );
+
+					if ( ! empty( $rescheduled_action_ids ) ) {
+						/**
+						 * Fires after an action has been executed, if it scheduled one or more new actions with the same
+						 * hook while it ran. It fires once per execution, whether or not the action then failed.
+						 *
+						 * @since 4.3.0
+						 *
+						 * @param int    $action_id              The ID of the action that was executed.
+						 * @param int[]  $rescheduled_action_ids The IDs of the newly scheduled actions, in the order they were scheduled.
+						 * @param string $context                Execution context.
+						 */
+						do_action( 'action_scheduler_rescheduled_during_execution', $action_id, $rescheduled_action_ids, $context );
+					}
+				}
 
 				do_action( 'action_scheduler_after_execute', $action_id, $action, $context );
+
+				/*
+				 * Schedule the next instance of a recurring action while this one is still in progress, so there is never
+				 * a moment where neither is pending or in progress. Otherwise, code that checks for an existing action
+				 * before scheduling one (such as as_has_scheduled_action(), or unique actions) can find nothing and
+				 * create a duplicate.
+				 */
+				if ( $action->get_schedule()->is_recurring() ) {
+					$rescheduled = true;
+
+					try {
+						$this->schedule_next_instance( $action, $action_id );
+					} catch ( Throwable $e ) {
+						// The action ran successfully, so it should still be marked complete. The error is re-thrown below.
+						$reschedule_error = $e;
+					}
+				}
 
 				$this->store->mark_complete( $action_id );
 			} catch ( Throwable $e ) {
@@ -122,8 +178,13 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 			restore_error_handler();
 		}
 
-		if ( isset( $action ) && is_a( $action, 'ActionScheduler_Action' ) && $action->get_schedule()->is_recurring() ) {
+		// Failed actions are rescheduled only after being marked as failed, as schedule_next_instance() relies on that.
+		if ( ! $rescheduled && isset( $action ) && ( $action instanceof ActionScheduler_Action ) && $action->get_schedule()->is_recurring() ) {
 			$this->schedule_next_instance( $action, $action_id );
+		}
+
+		if ( null !== $reschedule_error ) {
+			throw $reschedule_error;
 		}
 	}
 
@@ -177,7 +238,19 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	 */
 	private function handle_action_error( $action_id, $e, $context, $valid_action ) {
 		if ( $valid_action ) {
-			$this->store->mark_failure( $action_id );
+			try {
+				$this->store->mark_failure( $action_id );
+			} catch ( Exception $mark_failure_exception ) {
+				// Another process may have deleted the action, or already marked it as failed.
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				error_log(
+					sprintf(
+						'Caught exception while marking action %1$d as failed: %2$s',
+						$action_id,
+						$mark_failure_exception->getMessage()
+					)
+				);
+			}
 			/**
 			 * Runs when action execution fails.
 			 *

@@ -922,6 +922,56 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * Detection runs inside the store's save routine, so if fetching the stored action throws, that should not cause
+	 * the action being executed to fail.
+	 *
+	 * @return void
+	 */
+	public function test_failure_to_fetch_a_stored_action_does_not_fail_the_running_action() {
+		$hook          = __METHOD__;
+		$unfetchable   = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'unfetchable' ) );
+		$store         = new class( $unfetchable ) extends ActionScheduler_DBStore {
+			/**
+			 * @var int ID of the action that cannot be fetched.
+			 */
+			private $unfetchable;
+
+			/**
+			 * @param int $unfetchable ID of the action that cannot be fetched.
+			 */
+			public function __construct( $unfetchable ) {
+				$this->unfetchable = $unfetchable;
+			}
+
+			/**
+			 * @param int $action_id Action ID.
+			 *
+			 * @return ActionScheduler_Action
+			 * @throws RuntimeException When asked for the unfetchable action.
+			 */
+			public function fetch_action( $action_id ) {
+				if ( (int) $action_id === $this->unfetchable ) {
+					throw new RuntimeException( 'Unable to fetch action.' );
+				}
+
+				return parent::fetch_action( $action_id );
+			}
+		};
+		$runner        = ActionScheduler_Mocker::get_queue_runner( $store );
+		$mimic_storage = function () use ( $unfetchable ) {
+			do_action( 'action_scheduler_stored_action', $unfetchable ); // phpcs:ignore WooCommerce.Commenting.CommentHooks -- Invoke an existing hook, not a new declaration.
+		};
+
+		add_action( $hook, $mimic_storage );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $mimic_storage );
+
+		$this->assertSame( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
+		$this->assertSame( 0, did_action( 'action_scheduler_rescheduled_during_execution' ), 'An action that cannot be fetched is not reported.' );
+	}
+
+	/**
 	 * Returns the log messages recorded for an action, oldest first.
 	 *
 	 * @param int $action_id Action ID.

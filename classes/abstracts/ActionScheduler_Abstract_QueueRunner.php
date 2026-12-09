@@ -112,7 +112,12 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 				$rescheduled_action_ids = array();
 				$reschedule_detection   = function ( $new_action_id, $new_action = null ) use ( $action, &$rescheduled_action_ids ) {
 					if ( ! ( $new_action instanceof ActionScheduler_Action ) ) {
-						$new_action = $this->store->fetch_action( $new_action_id );
+						// This runs inside the store's save routine, so a failed lookup must not turn into a failure to schedule.
+						try {
+							$new_action = $this->store->fetch_action( $new_action_id );
+						} catch ( Throwable $e ) {
+							return;
+						}
 					}
 
 					if ( ! ( $new_action instanceof ActionScheduler_NullAction ) && $new_action->get_hook() === $action->get_hook() ) {

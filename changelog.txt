@@ -1,7 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
-* Add - Stop a recurring or cron action from being rescheduled when `as_unschedule_action()` or `as_unschedule_all_actions()` is called for it while it is running (for example, from its own callback) and finds no pending action to cancel instead, add the `action_scheduler_before_unschedule` hook, and add `as_supports( 'unschedule_running_recurring_action' )` so host plugins can detect it.
+* Add - `as_unschedule_current_action()`, which stops a recurring or cron action from being rescheduled when called from within its own callback, with `as_supports( 'unschedule_current_action' )` feature detection.
 * Dev - Tested against WordPress 7.2.
 * Add - Log when an action schedules new actions with its own hook while it is running, to help spot unintended rescheduling.
 * Dev - Add the `action_scheduler_rescheduled_during_execution` hook, fired after an action that scheduled new actions with its own hook has run.

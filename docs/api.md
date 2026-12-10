@@ -187,24 +187,7 @@ as_unschedule_action( $hook, $args, $group );
 - **$args** (array) Arguments passed to callbacks when the hook triggers. Default: _`array()`_.
 - **$group** (string) The group the job is assigned to. Default: _''_.
 
-### Unscheduling a recurring action while it runs
-
-The next instance of a recurring or cron action is only scheduled once the current instance has finished running. When this function is called while a matching recurring or cron action is running in the same request (for example, from within the action's own callback), there is no pending instance to cancel yet, so Action Scheduler instead skips scheduling the next instance once the current one finishes. A note is added to the action's log when this happens.
-
-```php
-add_action( 'my_plugin_process_post', function ( $post_id ) {
-	my_plugin_process_next_batch( $post_id );
-
-	if ( my_plugin_processing_is_complete( $post_id ) ) {
-		// Stops the recurring action: no further instances will be scheduled.
-		as_unschedule_action( 'my_plugin_process_post', array( $post_id ), 'my-plugin' );
-	}
-} );
-```
-
-If a matching action is pending, for example another recurring action with the same hook, it is canceled as usual and the running action is still rescheduled: the call does not stop both. The running action is only stopped if no matching call made while it runs finds a pending action to cancel.
-
-This only applies to the action being run by the current request: actions that are running in other requests are not affected. It is available since Action Scheduler 4.3.0, which can be checked with `as_supports( 'unschedule_running_recurring_action' )`.
+The next instance of a recurring or cron action is only scheduled once the current instance has finished running, so this function cannot find it while the current instance runs (for example, when called from within the action's own callback). To unschedule a recurring or cron action from within its own callback, use [`as_unschedule_current_action()`](#function-reference--as_unschedule_current_action) instead.
 
 ### Return value
 
@@ -228,11 +211,50 @@ as_unschedule_all_actions( $hook, $args, $group )
 - **$args** (array) Arguments passed to callbacks when the hook triggers. Default: _`array()`_.
 - **$group** (string) The group the job is assigned to. Default: _''_.
 
-As with `as_unschedule_action()`, if this finds no matching pending actions while a matching recurring or cron action is running in the same request, the next instance of that action is not scheduled.
+As with `as_unschedule_action()`, use [`as_unschedule_current_action()`](#function-reference--as_unschedule_current_action) to unschedule a recurring or cron action from within its own callback.
 
 ### Return value
 
 `(string|null)` The scheduled action ID if a scheduled action was found, or null if no matching action found.
+
+## Function Reference / `as_unschedule_current_action()`
+
+### Description
+
+Cancel the next occurrence of the recurring or cron action that is currently being run.
+
+The next instance of a recurring or cron action is only scheduled once the current instance has finished running, so there is no next instance for `as_unschedule_action()` or `as_unschedule_all_actions()` to cancel while it runs. Call this function from within the action's callback instead, to stop the next instance from being scheduled. The current instance still completes (or fails) as usual, and a note is added to its log.
+
+Only the action being run in the current request is affected. Other actions, including any other pending or running instances of the same recurring or cron action, are left as they are.
+
+*Available since 4.3.0. Use `as_supports( 'unschedule_current_action' )` to check for support at runtime.*
+
+### Usage
+
+```php
+as_unschedule_current_action();
+```
+
+### Parameters
+
+None.
+
+### Return value
+
+`(boolean)` True if a recurring or cron action is being run in the current request, and its next instance will not be scheduled. False otherwise, for example if it is called from the callback of a single or async action, or while no action is being run.
+
+### Example
+
+```php
+add_action( 'my_plugin_process_post', function ( $post_id ) {
+	my_plugin_process_next_batch( $post_id );
+
+	if ( my_plugin_processing_is_complete( $post_id ) ) {
+		// This is the last run: no further instances of this recurring action will be scheduled.
+		as_unschedule_current_action();
+	}
+} );
+```
 
 ## Function Reference / `as_next_scheduled_action()`
 
@@ -335,7 +357,7 @@ Currently supported:
 - `'large_args'` - Indicates that action args may be up to 65,535 characters long when encoded as JSON (previously 8,000). Available since 4.3.0. Until the database update that widens the relevant column has run, the 8,000 character limit still applies.
 - `'schema_tables_exist'` - Indicates support for the `action_scheduler_schema_tables_exist` filter, which can override the combined existence result for all tables in a schema. Available since 4.3.0; see [Custom Table Existence Checks](/perf/#custom-table-existence-checks).
 - `'uninstall_bootstrap'` - Indicates that Action Scheduler skips its runtime scheduling (the `action_scheduler_run_queue` cron event, the async request dispatcher and the housekeeping action) when it is initialized from a plugin's `uninstall.php`.
-- `'unschedule_running_recurring_action'` - Indicates that when `as_unschedule_action()` or `as_unschedule_all_actions()` finds no matching pending action while a matching recurring or cron action is running in the same request (for example, when called from its own callback), the next instance of that action is not scheduled.
+- `'unschedule_current_action'` - Indicates that `as_unschedule_current_action()` is available. Available since 4.3.0.
 
 ### Return value
 

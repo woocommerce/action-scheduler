@@ -199,35 +199,14 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
-	 * The action_scheduler_before_unschedule hook should describe the actions that are about to be unscheduled, in the
-	 * same way that they are matched when looking for pending actions.
+	 * Outside of an action's callback, there is no running action for as_unschedule_current_action() to unschedule.
 	 */
-	public function test_unschedule_functions_fire_before_unschedule_hook() {
-		$fired    = array();
-		$listener = function ( $hook, $args, $group ) use ( &$fired ) {
-			$fired[] = array( $hook, $args, $group );
-		};
+	public function test_unschedule_current_action_while_no_action_is_running() {
+		$hook      = md5( wp_rand() );
+		$action_id = as_schedule_recurring_action( time() + HOUR_IN_SECONDS, HOUR_IN_SECONDS, $hook );
 
-		add_action( 'action_scheduler_before_unschedule', $listener, 10, 3 );
-
-		as_unschedule_action( 'my_hook', array( 'post_id' => 1 ), 'my-group' );
-		as_unschedule_action( 'my_hook' );
-		as_unschedule_action( 'my_hook', null, 'my-group' );
-		as_unschedule_all_actions( 'my_hook' );
-		as_unschedule_all_actions( '', array(), 'my-group' );
-
-		remove_action( 'action_scheduler_before_unschedule', $listener, 10 );
-
-		$this->assertSame(
-			array(
-				array( 'my_hook', array( 'post_id' => 1 ), 'my-group' ),
-				array( 'my_hook', array(), '' ),
-				array( 'my_hook', null, 'my-group' ),
-				array( 'my_hook', null, '' ),
-				array( '', null, 'my-group' ),
-			),
-			$fired
-		);
+		$this->assertFalse( as_unschedule_current_action() );
+		$this->assertEquals( ActionScheduler_Store::STATUS_PENDING, ActionScheduler::store()->get_status( $action_id ), 'Pending actions should not be affected.' );
 	}
 
 	/**
@@ -503,7 +482,7 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 	public function test_as_supports_for_supported_feature() {
 		$this->assertTrue( as_supports( 'ensure_recurring_actions_hook' ) );
 		$this->assertTrue( as_supports( 'uninstall_bootstrap' ) );
-		$this->assertTrue( as_supports( 'unschedule_running_recurring_action' ) );
+		$this->assertTrue( as_supports( 'unschedule_current_action' ) );
 	}
 
 	/**

@@ -507,34 +507,34 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
-	 * The next instance of a recurring action is only scheduled once the current instance has run, so unscheduling it
-	 * from within its own callback has no pending instance to cancel. Instead, the runner should not schedule the next
-	 * instance, and should log that it did not.
+	 * The next instance of a recurring or cron action is only scheduled once the current instance has run, so it can
+	 * only be unscheduled from within the action's own callback via as_unschedule_current_action(). The runner should
+	 * then not schedule the next instance, and should log that it did not.
 	 *
-	 * @dataProvider provide_unschedule_callbacks
+	 * @dataProvider provide_recurring_action_schedulers
 	 *
-	 * @param callable $unschedule Unschedules the running action, given its hook, args and group.
+	 * @param callable $schedule Schedules a recurring or cron action that is due, given its hook, args and group.
 	 *
 	 * @return void
 	 */
-	public function test_recurring_action_unscheduled_during_execution_is_not_rescheduled( $unschedule ) {
-		$store     = ActionScheduler::store();
-		$runner    = ActionScheduler_Mocker::get_queue_runner( $store );
-		$hook      = md5( wp_rand() );
-		$args      = array( 'post_id' => 123 );
-		$group     = 'unschedule-during-execution';
-		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook, $args, $group );
+	public function test_recurring_action_unscheduled_during_execution_is_not_rescheduled( $schedule ) {
+		$store       = ActionScheduler::store();
+		$runner      = ActionScheduler_Mocker::get_queue_runner( $store );
+		$hook        = md5( wp_rand() );
+		$action_id   = $schedule( $hook, array( 'post_id' => 123 ), 'unschedule-current-action' );
+		$unscheduled = null;
 
-		$callback = function () use ( $unschedule, $hook, $args, $group ) {
-			$unschedule( $hook, $args, $group );
+		$callback = function () use ( &$unscheduled ) {
+			$unscheduled = as_unschedule_current_action();
 		};
 
 		add_action( $hook, $callback );
 		$runner->process_action( $action_id );
 		remove_action( $hook, $callback );
 
+		$this->assertTrue( $unscheduled, 'The running action should have been unscheduled.' );
 		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ), 'The running action itself should still be completed.' );
-		$this->assertFalse( as_has_scheduled_action( $hook ), 'The next instance of the recurring action should not have been scheduled.' );
+		$this->assertFalse( as_has_scheduled_action( $hook ), 'The next instance of the action should not have been scheduled.' );
 		$this->assertContains(
 			'This action was unscheduled while it was running. A new instance will not be scheduled.',
 			$this->get_log_messages( $action_id ),
@@ -543,153 +543,20 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
-	 * Provides different ways of unscheduling a running action.
+	 * Provides callbacks that schedule a recurring or cron action that is due.
 	 *
 	 * @return array
 	 */
-	public function provide_unschedule_callbacks() {
+	public function provide_recurring_action_schedulers() {
 		return array(
-			'as_unschedule_action()'                => array(
+			'recurring action' => array(
 				function ( $hook, $args, $group ) {
-					as_unschedule_action( $hook, $args, $group );
+					return as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook, $args, $group );
 				},
 			),
-			'as_unschedule_action() without group'  => array(
-				function ( $hook, $args ) {
-					as_unschedule_action( $hook, $args );
-				},
-			),
-			'as_unschedule_all_actions()'           => array(
+			'cron action'      => array(
 				function ( $hook, $args, $group ) {
-					as_unschedule_all_actions( $hook, $args, $group );
-				},
-			),
-			'as_unschedule_all_actions() by hook'   => array(
-				function ( $hook ) {
-					as_unschedule_all_actions( $hook );
-				},
-			),
-			'as_unschedule_all_actions() by group'  => array(
-				function ( $hook, $args, $group ) {
-					as_unschedule_all_actions( '', array(), $group );
-				},
-			),
-			'as_unschedule_action() with null args' => array(
-				function ( $hook, $args, $group ) {
-					as_unschedule_action( $hook, null, $group );
-				},
-			),
-		);
-	}
-
-	/**
-	 * If a request to unschedule the running recurring action finds a matching pending action, such as another recurring
-	 * action with the same hook, that pending action should be unscheduled as before, and the running action should
-	 * still be rescheduled (rather than both being unscheduled).
-	 *
-	 * @dataProvider provide_unschedule_callbacks
-	 *
-	 * @param callable $unschedule Unschedules the running action, given its hook, args and group.
-	 *
-	 * @return void
-	 */
-	public function test_recurring_action_is_rescheduled_when_a_matching_pending_action_is_unscheduled_during_execution( $unschedule ) {
-		$store           = ActionScheduler::store();
-		$runner          = ActionScheduler_Mocker::get_queue_runner( $store );
-		$hook            = md5( wp_rand() );
-		$args            = array( 'post_id' => 123 );
-		$group           = 'unschedule-during-execution';
-		$action_id       = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook, $args, $group );
-		$other_action_id = as_schedule_recurring_action( as_get_datetime_object( '+1 day' )->getTimestamp(), DAY_IN_SECONDS, $hook, $args, $group );
-
-		$callback = function () use ( $unschedule, $hook, $args, $group ) {
-			$unschedule( $hook, $args, $group );
-		};
-
-		add_action( $hook, $callback );
-		$runner->process_action( $action_id );
-		remove_action( $hook, $callback );
-
-		$pending_action_ids = as_get_scheduled_actions(
-			array(
-				'hook'   => $hook,
-				'status' => ActionScheduler_Store::STATUS_PENDING,
-			),
-			'ids'
-		);
-
-		$this->assertEquals( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $other_action_id ), 'The matching pending action should have been unscheduled.' );
-		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
-		$this->assertCount( 1, $pending_action_ids, 'The next instance of the running action should have been scheduled.' );
-		$this->assertNotContains( 'This action was unscheduled while it was running. A new instance will not be scheduled.', $this->get_log_messages( $action_id ) );
-	}
-
-	/**
-	 * Unscheduling actions that do not match the running recurring action (in the same way that they would not match
-	 * a pending instance of it) should not stop its next instance from being scheduled.
-	 *
-	 * @dataProvider provide_non_matching_unschedule_callbacks
-	 *
-	 * @param callable $unschedule Unschedules other actions, given the running action's hook, args and group.
-	 *
-	 * @return void
-	 */
-	public function test_recurring_action_is_rescheduled_when_other_actions_are_unscheduled_during_execution( $unschedule ) {
-		$store     = ActionScheduler::store();
-		$runner    = ActionScheduler_Mocker::get_queue_runner( $store );
-		$hook      = md5( wp_rand() );
-		$args      = array( 'post_id' => 123 );
-		$group     = 'unschedule-during-execution';
-		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook, $args, $group );
-
-		$callback = function () use ( $unschedule, $hook, $args, $group ) {
-			$unschedule( $hook, $args, $group );
-		};
-
-		add_action( $hook, $callback );
-		$runner->process_action( $action_id );
-		remove_action( $hook, $callback );
-
-		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
-		$this->assertTrue( as_has_scheduled_action( $hook, $args, $group ), 'The next instance of the recurring action should have been scheduled.' );
-		$this->assertNotContains( 'This action was unscheduled while it was running. A new instance will not be scheduled.', $this->get_log_messages( $action_id ) );
-	}
-
-	/**
-	 * Provides different ways of unscheduling actions other than the running action.
-	 *
-	 * @return array
-	 */
-	public function provide_non_matching_unschedule_callbacks() {
-		return array(
-			'different hook'                       => array(
-				function ( $hook, $args, $group ) {
-					as_unschedule_action( $hook . '-other', $args, $group );
-				},
-			),
-			'different args'                       => array(
-				function ( $hook, $args, $group ) {
-					as_unschedule_action( $hook, array( 'post_id' => 456 ), $group );
-				},
-			),
-			'args of a different type'             => array(
-				function ( $hook, $args, $group ) {
-					as_unschedule_action( $hook, array( 'post_id' => '123' ), $group );
-				},
-			),
-			'empty args (only matches empty args)' => array(
-				function ( $hook, $args, $group ) {
-					as_unschedule_action( $hook, array(), $group );
-				},
-			),
-			'different group'                      => array(
-				function () {
-					as_unschedule_all_actions( '', array(), 'other-group' );
-				},
-			),
-			'different hook, all actions'          => array(
-				function ( $hook ) {
-					as_unschedule_all_actions( $hook . '-other' );
+					return as_schedule_cron_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), '0 * * * *', $hook, $args, $group );
 				},
 			),
 		);
@@ -706,8 +573,8 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$hook      = md5( wp_rand() );
 		$action_id = as_schedule_cron_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), '0 * * * *', $hook );
 
-		$callback = function () use ( $hook ) {
-			as_unschedule_action( $hook );
+		$callback = function () {
+			as_unschedule_current_action();
 			throw new Exception( 'Failed after unscheduling.' );
 		};
 
@@ -717,47 +584,27 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertEquals( ActionScheduler_Store::STATUS_FAILED, $store->get_status( $action_id ) );
 		$this->assertFalse( as_has_scheduled_action( $hook ), 'The next instance of the cron action should not have been scheduled.' );
+		$this->assertContains( 'This action was unscheduled while it was running. A new instance will not be scheduled.', $this->get_log_messages( $action_id ) );
 	}
 
 	/**
-	 * Only unscheduling performed while the recurring action runs should be considered: the listener should not be left
-	 * behind to affect later actions.
+	 * Calls to the existing unschedule functions from within a recurring action's callback (for instance, to remove
+	 * duplicates of the action) should behave as they always have: the running action is still rescheduled.
 	 *
 	 * @return void
 	 */
-	public function test_unscheduling_outside_of_execution_does_not_affect_later_recurring_actions() {
+	public function test_existing_unschedule_functions_do_not_stop_a_running_recurring_action() {
 		$store     = ActionScheduler::store();
 		$runner    = ActionScheduler_Mocker::get_queue_runner( $store );
 		$hook      = md5( wp_rand() );
-		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+		$args      = array( 'post_id' => 123 );
+		$group     = 'unschedule-current-action';
+		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook, $args, $group );
 
-		$runner->process_action( $action_id );
-		$this->assertFalse( has_action( 'action_scheduler_before_unschedule' ), 'No unschedule listener should remain once the action has run.' );
-
-		// Unscheduling now cancels the pending next instance, as usual.
-		$next_action_id = as_unschedule_action( $hook );
-		$this->assertNotEmpty( $next_action_id );
-		$this->assertEquals( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $next_action_id ) );
-
-		// A new recurring action with the same hook is rescheduled as usual when it runs.
-		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
-		$runner->process_action( $action_id );
-		$this->assertTrue( as_has_scheduled_action( $hook ) );
-	}
-
-	/**
-	 * Unscheduling a single action from within its own callback should have no unexpected side effects.
-	 *
-	 * @return void
-	 */
-	public function test_single_action_unscheduled_during_execution() {
-		$store     = ActionScheduler::store();
-		$runner    = ActionScheduler_Mocker::get_queue_runner( $store );
-		$hook      = md5( wp_rand() );
-		$action_id = as_schedule_single_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), $hook );
-
-		$callback = function () use ( $hook ) {
-			as_unschedule_action( $hook );
+		$callback = function () use ( $hook, $args, $group ) {
+			as_unschedule_action( $hook, $args, $group );
+			as_unschedule_all_actions( $hook );
+			as_unschedule_all_actions( '', array(), $group );
 		};
 
 		add_action( $hook, $callback );
@@ -765,8 +612,161 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		remove_action( $hook, $callback );
 
 		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
-		$this->assertFalse( as_has_scheduled_action( $hook ) );
+		$this->assertTrue( as_has_scheduled_action( $hook, $args, $group ), 'The next instance of the recurring action should have been scheduled.' );
 		$this->assertNotContains( 'This action was unscheduled while it was running. A new instance will not be scheduled.', $this->get_log_messages( $action_id ) );
+	}
+
+	/**
+	 * A recurring action that unschedules itself can replace itself with a new recurring action, for instance to change
+	 * its interval, without ending up with two chains of actions.
+	 *
+	 * @return void
+	 */
+	public function test_recurring_action_can_replace_itself_during_execution() {
+		$store         = ActionScheduler::store();
+		$runner        = ActionScheduler_Mocker::get_queue_runner( $store );
+		$hook          = md5( wp_rand() );
+		$action_id     = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+		$new_action_id = 0;
+
+		$callback = function () use ( $hook, &$new_action_id ) {
+			as_unschedule_current_action();
+			$new_action_id = as_schedule_recurring_action( as_get_datetime_object( '+1 day' )->getTimestamp(), DAY_IN_SECONDS, $hook );
+		};
+
+		add_action( $hook, $callback );
+		$runner->process_action( $action_id );
+		remove_action( $hook, $callback );
+
+		$pending_action_ids = as_get_scheduled_actions(
+			array(
+				'hook'   => $hook,
+				'status' => ActionScheduler_Store::STATUS_PENDING,
+			),
+			'ids'
+		);
+
+		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
+		$this->assertEquals( array( $new_action_id ), $pending_action_ids, 'Only the replacement action should be pending.' );
+	}
+
+	/**
+	 * Single actions have no next instance to unschedule.
+	 *
+	 * @return void
+	 */
+	public function test_single_action_cannot_be_unscheduled_during_execution() {
+		$store       = ActionScheduler::store();
+		$runner      = ActionScheduler_Mocker::get_queue_runner( $store );
+		$hook        = md5( wp_rand() );
+		$action_id   = as_schedule_single_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), $hook );
+		$unscheduled = null;
+
+		$callback = function () use ( &$unscheduled ) {
+			$unscheduled = as_unschedule_current_action();
+		};
+
+		add_action( $hook, $callback );
+		$runner->process_action( $action_id );
+		remove_action( $hook, $callback );
+
+		$this->assertFalse( $unscheduled );
+		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
+		$this->assertNotContains( 'This action was unscheduled while it was running. A new instance will not be scheduled.', $this->get_log_messages( $action_id ) );
+	}
+
+	/**
+	 * Unscheduling only applies to the action being run: it should have no effect once that action has been processed,
+	 * including on recurring actions processed later in the same request.
+	 *
+	 * @return void
+	 */
+	public function test_unscheduling_does_not_affect_later_recurring_actions() {
+		$store      = ActionScheduler::store();
+		$runner     = ActionScheduler_Mocker::get_queue_runner( $store );
+		$hook       = md5( wp_rand() );
+		$other_hook = md5( wp_rand() );
+		$action_id  = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+		$other_id   = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $other_hook );
+
+		$this->assertFalse( as_unschedule_current_action(), 'Nothing can be unscheduled while no action is being run.' );
+
+		add_action( $hook, 'as_unschedule_current_action' );
+		$runner->process_action( $action_id );
+		remove_action( $hook, 'as_unschedule_current_action' );
+
+		$this->assertFalse( as_unschedule_current_action(), 'Nothing can be unscheduled once the action has been processed.' );
+
+		$runner->process_action( $other_id );
+
+		$this->assertFalse( as_has_scheduled_action( $hook ) );
+		$this->assertTrue( as_has_scheduled_action( $other_hook ), 'A recurring action processed later should be rescheduled as usual.' );
+	}
+
+	/**
+	 * If an action is processed from within the callback of another, unscheduling should only apply to the action being
+	 * run at the time, and the outer action should still be able to unschedule itself afterward.
+	 *
+	 * @dataProvider provide_outer_action_unschedules_itself
+	 *
+	 * @param bool $outer_action_unschedules_itself If the outer action unschedules itself after processing the others.
+	 *
+	 * @return void
+	 */
+	public function test_unscheduling_applies_to_the_action_being_run_when_actions_are_nested( $outer_action_unschedules_itself ) {
+		$store            = ActionScheduler::store();
+		$runner           = ActionScheduler_Mocker::get_queue_runner( $store );
+		$outer_hook       = md5( wp_rand() );
+		$single_hook      = md5( wp_rand() );
+		$recurring_hook   = md5( wp_rand() );
+		$outer_action_id  = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $outer_hook );
+		$single_action_id = as_schedule_single_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), $single_hook );
+		$recurring_id     = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $recurring_hook );
+		$results          = array();
+
+		$unschedule = function () use ( &$results ) {
+			$results[ current_action() ] = as_unschedule_current_action();
+		};
+
+		$outer_callback = function () use ( $runner, $single_action_id, $recurring_id, $outer_action_unschedules_itself, $unschedule ) {
+			$runner->process_action( $single_action_id );
+			$runner->process_action( $recurring_id );
+
+			if ( $outer_action_unschedules_itself ) {
+				$unschedule();
+			}
+		};
+
+		add_action( $outer_hook, $outer_callback );
+		add_action( $single_hook, $unschedule );
+		add_action( $recurring_hook, $unschedule );
+		$runner->process_action( $outer_action_id );
+		remove_action( $outer_hook, $outer_callback );
+		remove_action( $single_hook, $unschedule );
+		remove_action( $recurring_hook, $unschedule );
+
+		$this->assertFalse( $results[ $single_hook ], 'The nested single action has nothing to unschedule.' );
+		$this->assertTrue( $results[ $recurring_hook ], 'The nested recurring action should have been unscheduled.' );
+		$this->assertFalse( as_has_scheduled_action( $recurring_hook ), 'The nested recurring action should not have been rescheduled.' );
+
+		if ( $outer_action_unschedules_itself ) {
+			$this->assertTrue( $results[ $outer_hook ], 'The outer action should have been unscheduled.' );
+			$this->assertFalse( as_has_scheduled_action( $outer_hook ), 'The outer action should not have been rescheduled.' );
+		} else {
+			$this->assertTrue( as_has_scheduled_action( $outer_hook ), 'The outer action should have been rescheduled.' );
+		}
+	}
+
+	/**
+	 * Provides whether the outer action unschedules itself.
+	 *
+	 * @return array
+	 */
+	public function provide_outer_action_unschedules_itself() {
+		return array(
+			'outer action continues'          => array( false ),
+			'outer action unschedules itself' => array( true ),
+		);
 	}
 
 	public function test_hooked_into_wp_cron() {

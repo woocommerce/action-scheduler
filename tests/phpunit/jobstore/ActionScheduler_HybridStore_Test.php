@@ -180,7 +180,54 @@ class ActionScheduler_HybridStore_Test extends ActionScheduler_UnitTestCase {
 		$this->assertEquals( 0, $source_store->get_claim_count() );
 		$this->assertEquals( 1, $destination_store->get_claim_count() );
 		$this->assertEquals( 1, $hybrid_store->get_claim_count() );
+	}
 
+	public function test_claim_by_group_that_only_exists_in_primary_store() {
+		list( $hybrid_store, , $destination_store ) = $this->get_stores();
+
+		$group     = md5( wp_rand() );
+		$schedule  = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
+		$action_id = $destination_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
+
+		$claim = $hybrid_store->stake_claim( 10, null, array(), $group );
+
+		$this->assertSame( array( $action_id ), $claim->get_actions() );
+	}
+
+	public function test_claim_by_group_that_only_exists_in_secondary_store_migrates_its_actions() {
+		list( $hybrid_store, $source_store ) = $this->get_stores();
+
+		$group            = md5( wp_rand() );
+		$schedule         = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
+		$source_action_id = $source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
+
+		$claim = $hybrid_store->stake_claim( 10, null, array(), $group );
+
+		$this->assertCount( 1, $claim->get_actions() );
+		$this->assertInstanceOf( NullAction::class, $source_store->fetch_action( $source_action_id ) );
+	}
+
+	public function test_claim_by_group_that_only_exists_in_secondary_store_with_no_eligible_actions() {
+		list( $hybrid_store, $source_store ) = $this->get_stores();
+
+		$group    = md5( wp_rand() );
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
+		$source_store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule, $group ) );
+
+		$claim = $hybrid_store->stake_claim( 10, null, array( 'some_other_hook' ), $group );
+
+		$this->assertSame( array(), $claim->get_actions() );
+	}
+
+	public function test_claim_by_group_that_exists_in_neither_store_throws_exception() {
+		list( $hybrid_store ) = $this->get_stores();
+
+		$missing_group = md5( wp_rand() );
+
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'The group "' . $missing_group . '" does not exist.' );
+
+		$hybrid_store->stake_claim( 10, null, array(), $missing_group );
 	}
 
 	public function test_fetch_respects_demarkation() {
@@ -290,5 +337,23 @@ class ActionScheduler_HybridStore_Test extends ActionScheduler_UnitTestCase {
 
 		$hybrid_store = new ActionScheduler_HybridStore( $config );
 		$this->assertSame( 7, $hybrid_store->purge_orphan_claims() );
+	}
+
+	/**
+	 * Creates a hybrid store, backed by a post store (secondary) and a DB store (primary).
+	 *
+	 * @return array{0: ActionScheduler_HybridStore, 1: PostStore, 2: ActionScheduler_DBStore}
+	 */
+	private function get_stores() {
+		$source_store      = new PostStore();
+		$destination_store = new ActionScheduler_DBStore();
+
+		$config = new Config();
+		$config->set_source_store( $source_store );
+		$config->set_source_logger( new CommentLogger() );
+		$config->set_destination_store( $destination_store );
+		$config->set_destination_logger( new ActionScheduler_DBLogger() );
+
+		return array( new ActionScheduler_HybridStore( $config ), $source_store, $destination_store );
 	}
 }

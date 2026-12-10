@@ -1075,6 +1075,182 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * An action that schedules several new actions with its own hook while it is being executed (for instance, when
+	 * splitting work into batches) should be reported in a single log entry on that action, rather than one entry per
+	 * new action. Actions it schedules with other hooks should not be included.
+	 *
+	 * @return void
+	 */
+	public function test_action_rescheduling_itself_several_times_is_logged_once() {
+		$hook           = __METHOD__;
+		$runner         = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$new_action_ids = array();
+
+		$fan_out = function () use ( $hook, &$new_action_ids ) {
+			foreach ( array( 1, 2, 3 ) as $batch ) {
+				$new_action_ids[] = as_enqueue_async_action( $hook, array( $batch ) );
+				as_enqueue_async_action( $hook . '_other', array( $batch ) );
+			}
+		};
+
+		add_action( $hook, $fan_out );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $fan_out );
+
+		$this->assertSame( 1, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The rescheduling was reported once.' );
+		$this->assertContains(
+			'action rescheduled itself during execution (new action IDs: ' . implode( ', ', $new_action_ids ) . ')',
+			$this->get_log_messages( $action_id ),
+			'The executing action was logged as having rescheduled itself, listing only the same-hook IDs, in order.'
+		);
+	}
+
+	/**
+	 * The next instance of a recurring action is scheduled by the queue runner after execution, which is routine and
+	 * should not be reported.
+	 *
+	 * @return void
+	 */
+	public function test_routine_scheduling_of_the_next_recurring_instance_is_not_logged() {
+		$hook   = __METHOD__;
+		$runner = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+
+		add_action( $hook, '__return_null' );
+		$action_id = as_schedule_recurring_action( time() - MINUTE_IN_SECONDS, HOUR_IN_SECONDS, $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, '__return_null' );
+
+		$this->assertCount(
+			1,
+			as_get_scheduled_actions(
+				array(
+					'hook'   => $hook,
+					'status' => ActionScheduler_Store::STATUS_PENDING,
+				),
+				'ids'
+			),
+			'The next instance of the recurring action was scheduled.'
+		);
+		$this->assertSame( 0, did_action( 'action_scheduler_rescheduled_during_execution' ), 'The next recurring instance is not treated as rescheduling.' );
+	}
+
+	/**
+	 * Rescheduling should still be detected if the action subsequently fails.
+	 *
+	 * @return void
+	 */
+	public function test_action_rescheduling_itself_before_failing_is_logged() {
+		$hook          = __METHOD__;
+		$runner        = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$new_action_id = 0;
+
+		$reschedule_then_fail = function () use ( $hook, &$new_action_id ) {
+			$new_action_id = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'retry' ) );
+			throw new Exception( 'Execution failed' );
+		};
+
+		add_action( $hook, $reschedule_then_fail );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $reschedule_then_fail );
+
+		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, ActionScheduler::store()->get_status( $action_id ) );
+		$this->assertContains( "action rescheduled itself during execution (new action IDs: {$new_action_id})", $this->get_log_messages( $action_id ) );
+	}
+
+	/**
+	 * Custom stores may only pass the action ID to the action_scheduler_stored_action hook, in which case the stored
+	 * action should be fetched in order to compare hooks.
+	 *
+	 * @return void
+	 */
+	public function test_rescheduling_is_detected_when_the_store_only_passes_the_action_id() {
+		$hook             = __METHOD__;
+		$runner           = ActionScheduler_Mocker::get_queue_runner( ActionScheduler::store() );
+		$same_hook_id     = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'same hook' ) );
+		$other_hook_id    = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook . '_other' );
+		$mimic_old_stores = function () use ( $same_hook_id, $other_hook_id ) {
+			foreach ( array( $other_hook_id, $same_hook_id ) as $stored_action_id ) {
+				do_action( 'action_scheduler_stored_action', $stored_action_id ); // phpcs:ignore WooCommerce.Commenting.CommentHooks -- Invoke an existing hook, not a new declaration.
+			}
+		};
+
+		add_action( $hook, $mimic_old_stores );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $mimic_old_stores );
+
+		$this->assertContains( "action rescheduled itself during execution (new action IDs: {$same_hook_id})", $this->get_log_messages( $action_id ) );
+	}
+
+	/**
+	 * Detection runs inside the store's save routine, so if fetching the stored action throws, that should not cause
+	 * the action being executed to fail.
+	 *
+	 * @return void
+	 */
+	public function test_failure_to_fetch_a_stored_action_does_not_fail_the_running_action() {
+		$hook          = __METHOD__;
+		$unfetchable   = as_schedule_single_action( time() + HOUR_IN_SECONDS, $hook, array( 'unfetchable' ) );
+		$store         = new class( $unfetchable ) extends ActionScheduler_DBStore {
+			/**
+			 * @var int ID of the action that cannot be fetched.
+			 */
+			private $unfetchable;
+
+			/**
+			 * @param int $unfetchable ID of the action that cannot be fetched.
+			 */
+			public function __construct( $unfetchable ) {
+				$this->unfetchable = $unfetchable;
+			}
+
+			/**
+			 * @param int $action_id Action ID.
+			 *
+			 * @return ActionScheduler_Action
+			 * @throws RuntimeException When asked for the unfetchable action.
+			 */
+			public function fetch_action( $action_id ) {
+				if ( (int) $action_id === $this->unfetchable ) {
+					throw new RuntimeException( 'Unable to fetch action.' );
+				}
+
+				return parent::fetch_action( $action_id );
+			}
+		};
+		$runner        = ActionScheduler_Mocker::get_queue_runner( $store );
+		$mimic_storage = function () use ( $unfetchable ) {
+			do_action( 'action_scheduler_stored_action', $unfetchable ); // phpcs:ignore WooCommerce.Commenting.CommentHooks -- Invoke an existing hook, not a new declaration.
+		};
+
+		add_action( $hook, $mimic_storage );
+		$action_id = as_enqueue_async_action( $hook );
+		$runner->process_action( $action_id, 'Unit Tests' );
+		remove_action( $hook, $mimic_storage );
+
+		$this->assertSame( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ) );
+		$this->assertSame( 0, did_action( 'action_scheduler_rescheduled_during_execution' ), 'An action that cannot be fetched is not reported.' );
+	}
+
+	/**
+	 * Returns the log messages recorded for an action, oldest first.
+	 *
+	 * @param int $action_id Action ID.
+	 *
+	 * @return string[]
+	 */
+	private function get_log_messages( $action_id ) {
+		return array_map(
+			function ( $entry ) {
+				return $entry->get_message();
+			},
+			ActionScheduler_Logger::instance()->get_logs( $action_id )
+		);
+	}
+
+	/**
 	 * When a recurring action completes, its next instance should already exist. Otherwise, code that checks for an
 	 * existing action before scheduling one (a common pattern on `init`) can find nothing and create a duplicate.
 	 *
@@ -1182,22 +1358,6 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertInstanceOf( Error::class, $error, 'The error raised while scheduling the next instance is re-thrown.' );
 		$this->assertEquals( 'Simulated error while scheduling the next instance.', $error->getMessage() );
 		$this->assertEquals( ActionScheduler_Store::STATUS_COMPLETE, $store->get_status( $action_id ), 'The action is marked complete.' );
-	}
-
-	/**
-	 * Returns the messages logged for the specified action.
-	 *
-	 * @param int $action_id Action ID.
-	 *
-	 * @return string[]
-	 */
-	private function get_log_messages( $action_id ) {
-		return array_map(
-			function ( ActionScheduler_LogEntry $log_entry ) {
-				return $log_entry->get_message();
-			},
-			ActionScheduler_Logger::instance()->get_logs( $action_id )
-		);
 	}
 
 	/**

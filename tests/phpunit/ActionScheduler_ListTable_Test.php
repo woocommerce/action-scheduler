@@ -21,6 +21,33 @@ class ActionScheduler_ListTable_Test extends ActionScheduler_UnitTestCase {
 		$this->assertStringNotContainsString( '<script>', $output );
 	}
 
+	public function test_column_args_keeps_short_arguments_visible() {
+		$reflection = new ReflectionClass( ActionScheduler_ListTable::class );
+		$list_table = $reflection->newInstanceWithoutConstructor();
+		$output     = $list_table->column_args(
+			array(
+				'args' => array( 'user_id' => 1 ),
+			)
+		);
+
+		$this->assertStringContainsString( '<ul>', $output );
+		$this->assertStringNotContainsString( '<details>', $output );
+	}
+
+	public function test_column_args_collapses_long_arguments() {
+		$reflection = new ReflectionClass( ActionScheduler_ListTable::class );
+		$list_table = $reflection->newInstanceWithoutConstructor();
+		$output     = $list_table->column_args(
+			array(
+				'args' => array( 'payload' => str_repeat( 'x', 7900 ) ),
+			)
+		);
+
+		$this->assertStringContainsString( '<details>', $output );
+		$this->assertStringContainsString( 'Show full arguments', $output );
+		$this->assertStringContainsString( '<ul>', $output );
+	}
+
 	public function test_row_action_notice_escapes_hook() {
 		$action_id = as_schedule_single_action( time() + HOUR_IN_SECONDS, '<em>test</em>' );
 		set_transient(

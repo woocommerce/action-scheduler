@@ -298,6 +298,15 @@ class ActionScheduler_ListTable extends ActionScheduler_Abstract_ListTable {
 		}
 		$row_html .= '</ul>';
 
+		// Keep long arguments from stretching the row across the screen.
+		if ( strlen( $row_html ) > 200 ) {
+			$row_html = sprintf(
+				'<details><summary>%s</summary>%s</details>',
+				esc_html__( 'Show full arguments', 'action-scheduler' ),
+				$row_html
+			);
+		}
+
 		return apply_filters( 'action_scheduler_list_table_column_args', $row_html, $row );
 	}
 

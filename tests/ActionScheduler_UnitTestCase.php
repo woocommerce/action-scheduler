@@ -70,6 +70,17 @@ class ActionScheduler_UnitTestCase extends WP_UnitTestCase {
 			$result = $this->createResult();
 		}
 
+		/*
+		 * Tests annotated with @runInSeparateProcess are executed in a child process by PHPUnit's own
+		 * implementation of run(), which the timezone repetition below would otherwise bypass. Defer to it:
+		 * the timezone repetition then happens inside that child process.
+		 */
+		$annotations = $this->getAnnotations();
+
+		if ( ! empty( $annotations['method']['runInSeparateProcess'] ) ) {
+			return parent::run( $result );
+		}
+
 		$this->existing_timezone = date_default_timezone_get();
 
 		if ( 'UTC' !== $this->existing_timezone ) {

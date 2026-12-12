@@ -6,6 +6,50 @@
  * @group tables
  */
 class ActionScheduler_DBLogger_Test extends ActionScheduler_UnitTestCase {
+
+	/**
+	 * Hook used to schedule follow-up batches when logs are deleted.
+	 *
+	 * @var string
+	 */
+	const CONTINUATION_HOOK = 'action_scheduler_clear_deleted_action_logs_hook';
+
+	/**
+	 * An action ID that does not exist in the actions table, so its log rows are orphaned.
+	 *
+	 * @var int
+	 */
+	const ORPHAN_ACTION_ID = 999999;
+
+	/**
+	 * Remove the data a child process commits before the isolated test runs.
+	 *
+	 * A test running in its own process bootstraps WordPress again, which reinstalls the database and
+	 * thereby resets the migration state held in options. Action Scheduler responds by scheduling a
+	 * migration action, and that happens before (and therefore outside of) the transaction the test
+	 * itself runs in, so the rollback does not undo it. Removing it here, in the child process, keeps
+	 * it from being inherited by the rest of the suite.
+	 */
+	public function tear_down() {
+		parent::tear_down();
+
+		if ( ! $this->isInIsolation() ) {
+			return;
+		}
+
+		global $wpdb;
+
+		$hook      = \Action_Scheduler\Migration\Scheduler::HOOK;
+		$log_query = "DELETE FROM {$wpdb->actionscheduler_logs} WHERE action_id IN ( SELECT action_id FROM {$wpdb->actionscheduler_actions} WHERE hook = %s )";
+		$query     = "DELETE FROM {$wpdb->actionscheduler_actions} WHERE hook = %s";
+
+		$wpdb->query( $wpdb->prepare( $log_query, $hook ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$wpdb->query( $wpdb->prepare( $query, $hook ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+		// Autocommit is disabled for the duration of a test, so the deletions above need committing.
+		self::commit_transaction();
+	}
+
 	public function test_default_logger() {
 		$logger = ActionScheduler::logger();
 		$this->assertInstanceOf( 'ActionScheduler_Logger', $logger );
@@ -126,6 +170,141 @@ class ActionScheduler_DBLogger_Test extends ActionScheduler_UnitTestCase {
 		$store->delete_action( $action_id );
 		$logs = $logger->get_logs( $action_id );
 		$this->assertEmpty( $logs );
+	}
+
+	/**
+	 * In a WP-CLI context, clear_deleted_action_logs() must work through every
+	 * batch in-process: all of the action's logs are gone by the time it
+	 * returns, and no continuation actions are left behind.
+	 *
+	 * More rows are inserted than a single batch holds, so that a single
+	 * unbounded (or at least non-repeating) deletion would be detectable.
+	 *
+	 * WP_CLI cannot be undefined once it is defined, and defining it here would
+	 * otherwise leak into every test that runs afterwards. It is therefore
+	 * confined to a separate process.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_clear_deleted_action_logs_processes_all_batches_in_wp_cli() {
+		if ( ! defined( 'WP_CLI' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulates a WP-CLI request, confined to this process.
+			define( 'WP_CLI', true );
+		}
+
+		$this->assertTrue( WP_CLI, 'The test must run in a WP-CLI context.' );
+
+		$log_count = 4500;
+		$this->insert_orphan_logs( self::ORPHAN_ACTION_ID, $log_count );
+
+		$logger = new ActionScheduler_DBLogger();
+		$logger->clear_deleted_action_logs( self::ORPHAN_ACTION_ID );
+
+		$this->assertSame(
+			0,
+			$this->count_logs( self::ORPHAN_ACTION_ID ),
+			'WP-CLI cleanup must delete every log row before returning, rather than leaving the remainder to a follow-up action.'
+		);
+		$this->assertSame(
+			array(),
+			$this->get_scheduled_continuations(),
+			'WP-CLI cleanup must not schedule continuation actions.'
+		);
+	}
+
+	/**
+	 * Outside of WP-CLI, a single batch is deleted per call: any remainder is
+	 * handed to a follow-up action, so that user requests never run a long
+	 * DELETE query.
+	 */
+	public function test_clear_deleted_action_logs_deletes_a_single_batch_in_a_web_request() {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			$this->markTestSkipped( 'The web request behavior cannot be exercised in a WP-CLI context.' );
+			return;
+		}
+
+		$log_count = 4500;
+		$this->insert_orphan_logs( self::ORPHAN_ACTION_ID, $log_count );
+
+		// The cleanup retains logs recorded after it begins, starting from the highest existing log ID.
+		$cutoff_log_id = $this->get_cutoff_log_id( self::ORPHAN_ACTION_ID );
+
+		$logger = new ActionScheduler_DBLogger();
+		$logger->clear_deleted_action_logs( self::ORPHAN_ACTION_ID );
+
+		$this->assertSame(
+			500,
+			$this->count_logs( self::ORPHAN_ACTION_ID ),
+			'Only a single batch of 4000 rows may be deleted per web request.'
+		);
+
+		$continuations = $this->get_scheduled_continuations();
+		$this->assertCount( 1, $continuations, 'The remainder must be handed to a single follow-up action.' );
+
+		$continuation = reset( $continuations );
+		$this->assertSame(
+			array( self::ORPHAN_ACTION_ID, $cutoff_log_id, 2, 4000 ),
+			$continuation->get_args(),
+			'The follow-up action must carry the original cutoff and the next batch index.'
+		);
+	}
+
+	/**
+	 * Insert log rows that reference an action which no longer exists.
+	 *
+	 * @param int $action_id Action ID the logs are attached to.
+	 * @param int $log_count Number of log rows to insert.
+	 */
+	private function insert_orphan_logs( $action_id, $log_count ) {
+		global $wpdb;
+
+		$row  = $wpdb->prepare( '(%d, %s, %s, %s)', $action_id, 'orphan log', '2020-01-01 00:00:00', '2020-01-01 00:00:00' );
+		$rows = array_fill( 0, $log_count, $row );
+
+		$wpdb->query( "INSERT INTO {$wpdb->actionscheduler_logs} (action_id, message, log_date_gmt, log_date_local) VALUES " . implode( ',', $rows ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+
+		$this->assertSame( $log_count, $this->count_logs( $action_id ), 'All of the orphan logs were inserted.' );
+	}
+
+	/**
+	 * Count the log rows stored for an action.
+	 *
+	 * @param int $action_id Action ID.
+	 *
+	 * @return int
+	 */
+	private function count_logs( $action_id ) {
+		global $wpdb;
+
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->actionscheduler_logs} WHERE action_id = %d", $action_id ) );
+	}
+
+	/**
+	 * Get the cutoff log ID a new cleanup run for an action starts with.
+	 *
+	 * @param int $action_id Action ID.
+	 *
+	 * @return int
+	 */
+	private function get_cutoff_log_id( $action_id ) {
+		global $wpdb;
+
+		return 1 + (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(log_id) FROM {$wpdb->actionscheduler_logs} WHERE action_id = %d", $action_id ) );
+	}
+
+	/**
+	 * Get the pending continuation actions scheduled to delete more logs.
+	 *
+	 * @return ActionScheduler_Action[]
+	 */
+	private function get_scheduled_continuations() {
+		return as_get_scheduled_actions(
+			array(
+				'hook'     => self::CONTINUATION_HOOK,
+				'per_page' => -1,
+			)
+		);
 	}
 
 	public function a_hook_callback_that_throws_an_exception() {

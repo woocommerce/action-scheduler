@@ -1,0 +1,8 @@
+# Code owner review is limited to the paths that can change the build, dependencies or CI.
+# Reviewers for everything else come from .github/workflows/request-review.yml, which requests Chronos on pull requests from outside the team.
+/.github/                @woocommerce/chronos
+/package.json            @woocommerce/chronos
+/package-lock.json       @woocommerce/chronos
+/composer.json           @woocommerce/chronos
+/composer.lock           @woocommerce/chronos
+/tests/bin/              @woocommerce/chronos

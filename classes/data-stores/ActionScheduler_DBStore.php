@@ -1018,12 +1018,19 @@ AND args = %s
 			$parameters = $action_ids;
 			array_unshift( $parameters, self::STATUS_CANCELED );
 
-			$wpdb->query(
+			$updated = $wpdb->query(
 				$wpdb->prepare(
 					"UPDATE {$wpdb->actionscheduler_actions} SET status = %s, unique_key = NULL WHERE action_id IN {$query_in}", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 					$parameters
 				)
 			);
+
+			// If nothing was canceled, the same actions would be found again on every pass, so stop here.
+			if ( empty( $updated ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				error_log( sprintf( 'Action Scheduler: unable to cancel actions %1$s: %2$s', implode( ', ', $action_ids ), $wpdb->last_error ) );
+				break;
+			}
 
 			do_action( 'action_scheduler_bulk_cancel_actions', $action_ids );
 		}

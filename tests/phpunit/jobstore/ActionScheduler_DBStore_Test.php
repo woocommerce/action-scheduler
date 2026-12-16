@@ -115,6 +115,55 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		}
 	}
 
+	/**
+	 * @testdox Bulk cancellation stops, rather than looping forever, when the actions cannot be updated.
+	 */
+	public function test_bulk_cancel_stops_when_actions_cannot_be_updated() {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_bulk_cancel_' . md5( wp_rand() );
+		$schedule  = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '+1 day' ) );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) );
+
+		/*
+		 * Make the bulk cancellation query fail, as it does when the unique_key column is missing. So that a regression
+		 * fails the test rather than hanging it, the query is only made to fail a limited number of times.
+		 */
+		$attempts         = 0;
+		$fail_bulk_cancel = function ( $sql ) use ( &$attempts ) {
+			global $wpdb;
+
+			if ( 0 !== strpos( $sql, "UPDATE {$wpdb->actionscheduler_actions} SET status = 'canceled'" ) || ++$attempts > 10 ) {
+				return $sql;
+			}
+
+			return 'SELECT * FROM as_test_table_that_does_not_exist';
+		};
+
+		$hook_calls = 0;
+		$on_cancel  = function () use ( &$hook_calls ) {
+			++$hook_calls;
+		};
+
+		$error_capture    = tmpfile();
+		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		add_filter( 'query', $fail_bulk_cancel );
+		add_action( 'action_scheduler_bulk_cancel_actions', $on_cancel );
+
+		try {
+			$store->cancel_actions_by_hook( $hook );
+		} finally {
+			remove_filter( 'query', $fail_bulk_cancel );
+			remove_action( 'action_scheduler_bulk_cancel_actions', $on_cancel );
+			ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+
+		$this->assertSame( 1, $attempts, 'The failed query is not retried.' );
+		$this->assertSame( ActionScheduler_Store::STATUS_PENDING, $store->get_status( $action_id ), 'The action is left pending.' );
+		$this->assertSame( 0, $hook_calls, 'The bulk cancel hook does not fire for actions that were not canceled.' );
+		$this->assertStringContainsString( "Action Scheduler: unable to cancel actions {$action_id}:", stream_get_contents( $error_capture ) );
+	}
+
 	public function test_cancel_actions_by_group() {
 		$store   = new ActionScheduler_DBStore();
 		$actions = array();

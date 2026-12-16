@@ -285,7 +285,7 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 		$au_now    = new ActionScheduler_DateTime( 'now' );
 		$as_au_now = as_get_datetime_object();
 
-		$this->assertEquals( $au_now->getTimestamp(), $as_now->getTimestamp(), '', 2 );
+		$this->assertEqualsWithDelta( $au_now->getTimestamp(), $as_now->getTimestamp(), 2 );
 
 		// But not in the same timezone, as $as_now should be using UTC.
 		$this->assertNotEquals( $au_now->format( 'Y-m-d H:i:s' ), $as_now->format( 'Y-m-d H:i:s' ) );
@@ -452,11 +452,11 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 
 		// ensure that all four errors were logged to error_log.
 		$logged_errors = stream_get_contents( $error_capture );
-		$this->assertContains( 'Caught exception while enqueuing action "hook_17": Error saving action', $logged_errors );
-		$this->assertContains( 'Caught exception while enqueuing action "hook_18": Error saving action', $logged_errors );
-		$this->assertContains( 'Caught exception while enqueuing action "hook_19": Error saving action', $logged_errors );
-		$this->assertContains( 'Caught exception while enqueuing action "hook_20": Error saving action', $logged_errors );
-		$this->assertContains( "Unknown column 'priority' in ", $logged_errors );
+		$this->assertStringContainsString( 'Caught exception while enqueuing action "hook_17": Error saving action', $logged_errors );
+		$this->assertStringContainsString( 'Caught exception while enqueuing action "hook_18": Error saving action', $logged_errors );
+		$this->assertStringContainsString( 'Caught exception while enqueuing action "hook_19": Error saving action', $logged_errors );
+		$this->assertStringContainsString( 'Caught exception while enqueuing action "hook_20": Error saving action', $logged_errors );
+		$this->assertStringContainsString( "Unknown column 'priority' in ", $logged_errors );
 
 		// recreate the priority column.
 		$wpdb->query( "ALTER TABLE {$wpdb->actionscheduler_actions} ADD COLUMN priority tinyint(10) UNSIGNED NOT NULL DEFAULT 10" );

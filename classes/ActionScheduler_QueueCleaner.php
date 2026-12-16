@@ -374,7 +374,21 @@ class ActionScheduler_QueueCleaner {
 		);
 
 		foreach ( $actions_to_reset as $action_id ) {
-			$this->store->mark_failure( $action_id );
+			// One action that cannot be updated must not stop every queue run, so log the problem and move on.
+			try {
+				$this->store->mark_failure( $action_id );
+			} catch ( Exception $e ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				error_log(
+					sprintf(
+						'Caught exception while marking timed-out action %1$d as failed: %2$s',
+						$action_id,
+						$e->getMessage()
+					)
+				);
+				continue;
+			}
+
 			do_action( 'action_scheduler_failed_action', $action_id, $timeout );
 		}
 	}

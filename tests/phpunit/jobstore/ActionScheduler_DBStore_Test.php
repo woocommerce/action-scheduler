@@ -1719,6 +1719,88 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 	}
 
 	/**
+	 * @testdox A schema update that fails to add a column is not marked complete, and is retried once the lock expires.
+	 */
+	public function test_failed_schema_update_is_not_marked_complete() {
+		global $wpdb;
+
+		$option_name = 'schema-' . ActionScheduler_StoreSchema::class;
+		$error_log   = ini_set( 'error_log', stream_get_meta_data( tmpfile() )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		$this->release_schema_update_lock();
+		$this->drop_unique_key_column();
+		update_option( $option_name, '9.0.1' );
+		add_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+
+		try {
+			( new ActionScheduler_StoreSchema() )->register_tables();
+			$this->assertSame( '9.0.1', get_option( $option_name ), 'The schema version is left unchanged when the column could not be added.' );
+
+			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+			$this->release_schema_update_lock();
+
+			( new ActionScheduler_StoreSchema() )->register_tables();
+			$this->assertNotEmpty( $wpdb->get_row( "SHOW COLUMNS FROM {$wpdb->actionscheduler_actions} LIKE 'unique_key'" ), 'The column is added when the update is retried.' );
+			$this->assertTrue( version_compare( get_option( $option_name ), '10', '>=' ), 'The retried update is marked complete.' );
+		} finally {
+			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+			ini_set( 'error_log', $error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+			( new ActionScheduler_StoreSchema() )->register_tables( true );
+			$this->release_schema_update_lock();
+			self::commit_transaction();
+		}
+	}
+
+	/**
+	 * @testdox A new install is marked complete even if a column could not be added, so it is not retried on every request.
+	 */
+	public function test_new_install_is_marked_complete_without_verification() {
+		$option_name = 'schema-' . ActionScheduler_StoreSchema::class;
+
+		$this->release_schema_update_lock();
+		$this->drop_unique_key_column();
+		delete_option( $option_name );
+		add_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+
+		try {
+			( new ActionScheduler_StoreSchema() )->register_tables();
+			$this->assertTrue( version_compare( get_option( $option_name ), '10', '>=' ) );
+		} finally {
+			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+			( new ActionScheduler_StoreSchema() )->register_tables( true );
+			$this->release_schema_update_lock();
+			self::commit_transaction();
+		}
+	}
+
+	/**
+	 * Filter callback that turns the query adding the unique_key column into one that fails.
+	 *
+	 * @param string $sql SQL query.
+	 *
+	 * @return string
+	 */
+	public function fail_unique_key_column_addition( $sql ) {
+		return false !== strpos( $sql, 'ADD COLUMN unique_key' ) ? 'SELECT * FROM as_test_table_that_does_not_exist' : $sql;
+	}
+
+	/**
+	 * Drops the unique_key column (and with it, its index), clearing wpdb's cached column metadata.
+	 */
+	private function drop_unique_key_column() {
+		global $wpdb;
+
+		$wpdb->query( "ALTER TABLE {$wpdb->actionscheduler_actions} DROP COLUMN unique_key" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$this->assertEmpty( $wpdb->get_row( "SHOW COLUMNS FROM {$wpdb->actionscheduler_actions} LIKE 'unique_key'" ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		$property = new ReflectionProperty( $wpdb, 'col_meta' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		$property->setValue( $wpdb, array() );
+	}
+
+	/**
 	 * Removes the store schema's update lock, if held.
 	 */
 	private function release_schema_update_lock() {

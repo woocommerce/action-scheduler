@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Fix - Retry a database update that failed to add a table or column, rather than recording it as complete, and stop one action that cannot be marked as failed from halting every queue run.
 * Dev - Tested against WordPress 7.2.
 * Add - Log when an action schedules new actions with its own hook while it is running, to help spot unintended rescheduling.
 * Dev - Add the `action_scheduler_rescheduled_during_execution` hook, fired after an action that scheduled new actions with its own hook has run.

@@ -38,7 +38,7 @@ Additionally, in terms of GitHub actions, the following are supported:
 - `pr-test-build` (./.github/workflows/pr-test-build.yml) → builds the plugin zip with `npm run build` and posts a "Test the build" comment on the pull request with WordPress Playground links (pull requests from forks get it in the run summary instead). The links install the build together with the sample data in ./.github/playground/, which never ships; see ./.github/playground/README.md for how the links work.
 - `release` (./.github/workflows/release.yml) → prepares and builds a new release. Manually dispatched, and run in two steps (`release prep`, then `release`), each of which should first be run as a dry-run. WooRelease handles the version bump only; the changelog is managed by the workflow itself. See ./RELEASING.md for the full runbook.
 
-Linting checks, Plugin Check and test suite runs under the test matrix are always performed within GitHub before a pull request is accepted and merged. Pull requests target `trunk`.
+Linting checks, Plugin Check and test suite runs under the test matrix are always performed within GitHub before a pull request is accepted and merged. Those three skip draft pull requests (their jobs report as skipped) and run once the pull request is marked ready for review, so any `pull_request` trigger that narrows `types` must keep `ready_for_review` in the list. `pr-test-build` still runs on drafts. Pull requests target `trunk`.
 
 Linting rules live in ./phpcs.xml (the `WooCommerce-Core` ruleset). Note that ./docs/, ./lib/ and ./deprecated/ are excluded from linting, as are ./node_modules/ and ./vendor/, so a clean phpcs run does not imply those paths were checked.
 

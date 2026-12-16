@@ -1,9 +1,13 @@
 name: Run unit tests on PR
-on: 
-  pull_request
+on:
+  pull_request:
+    # ready_for_review is not a default type: without it, nothing would run when a draft is marked ready.
+    types: [ opened, synchronize, reopened, ready_for_review ]
 jobs:
   test:
     name: PHP ${{ matrix.php }} WP ${{ matrix.wp }} MU ${{ matrix.multisite }} DB ${{ matrix.db }}
+    # Draft PRs are skipped; the checks run once the PR is marked ready for review.
+    if: ${{ ! github.event.pull_request.draft }}
     timeout-minutes: 15
     runs-on: ubuntu-latest
     strategy:

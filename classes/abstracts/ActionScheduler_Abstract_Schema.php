@@ -176,11 +176,20 @@ abstract class ActionScheduler_Abstract_Schema {
 	/**
 	 * Confirms that each table, and each column in its definition, now exists.
 	 *
-	 * Indexes and column types are not checked, as site operators may tune those deliberately.
+	 * Indexes and column types are not checked, as site operators may tune those deliberately. Schemas other than the
+	 * ones bundled with Action Scheduler are not checked at all.
 	 *
 	 * @return bool
 	 */
 	private function tables_match_definitions() {
+		/*
+		 * Only our own definitions are known to be fully understood by dbDelta(). In other definitions, lines such as
+		 * constraints would always be reported as missing columns, and the update would never be marked complete.
+		 */
+		if ( ! in_array( static::class, array( 'ActionScheduler_StoreSchema', 'ActionScheduler_LoggerSchema' ), true ) ) {
+			return true;
+		}
+
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
 		foreach ( $this->tables as $table ) {

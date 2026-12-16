@@ -1724,8 +1724,9 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 	public function test_failed_schema_update_is_not_marked_complete() {
 		global $wpdb;
 
-		$option_name = 'schema-' . ActionScheduler_StoreSchema::class;
-		$error_log   = ini_set( 'error_log', stream_get_meta_data( tmpfile() )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		$option_name   = 'schema-' . ActionScheduler_StoreSchema::class;
+		$error_capture = tmpfile();
+		$error_log     = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
 
 		$this->release_schema_update_lock();
 		$this->drop_unique_key_column();
@@ -1735,6 +1736,7 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		try {
 			( new ActionScheduler_StoreSchema() )->register_tables();
 			$this->assertSame( '9.0.1', get_option( $option_name ), 'The schema version is left unchanged when the column could not be added.' );
+			$this->assertStringContainsString( 'did not complete (Added column', stream_get_contents( $error_capture ) );
 
 			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
 			$this->release_schema_update_lock();

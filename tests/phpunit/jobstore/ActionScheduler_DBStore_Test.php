@@ -277,7 +277,13 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 
 		try {
 			// Batches of 2, so the cap is reached after 3 batches (6 actions), leaving 4 actions never attempted.
-			$bulk_cancel->invoke( $store, array( 'hook' => $hook, 'per_page' => 2 ) );
+			$bulk_cancel->invoke(
+				$store,
+				array(
+					'hook'     => $hook,
+					'per_page' => 2,
+				)
+			);
 		} finally {
 			remove_filter( 'query', $fail_bulk_cancel );
 			remove_action( 'action_scheduler_bulk_cancel_actions', $on_cancel );

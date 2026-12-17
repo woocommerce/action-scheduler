@@ -181,7 +181,7 @@ abstract class ActionScheduler_Abstract_Schema {
 	 *
 	 * @return bool
 	 */
-	private function tables_match_definitions() {
+	private function tables_match_definitions(): bool {
 		/*
 		 * Only our own definitions are known to be fully understood by dbDelta(). In other definitions, lines such as
 		 * constraints would always be reported as missing columns, and the update would never be marked complete.

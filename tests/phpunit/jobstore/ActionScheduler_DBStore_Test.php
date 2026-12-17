@@ -1838,7 +1838,7 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 	/**
 	 * Drops the unique_key column (and with it, its index), clearing wpdb's cached column metadata.
 	 */
-	private function drop_unique_key_column() {
+	private function drop_unique_key_column(): void {
 		global $wpdb;
 
 		$wpdb->query( "ALTER TABLE {$wpdb->actionscheduler_actions} DROP COLUMN unique_key" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared

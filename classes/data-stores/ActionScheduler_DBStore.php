@@ -47,6 +47,14 @@ class ActionScheduler_DBStore extends ActionScheduler_Store {
 	private const LEGACY_MAX_ARGS_LENGTH = 8000;
 
 	/**
+	 * Bulk cancellation stops once this many batches' worth of actions could not be canceled, since failures on that
+	 * scale are likely to affect every batch (as when a column is missing).
+	 *
+	 * @var int
+	 */
+	private const BULK_CANCEL_MAX_FAILED_BATCHES = 3;
+
+	/**
 	 * Maximum length of index.
 	 *
 	 * @var int
@@ -1008,6 +1016,7 @@ AND args = %s
 		$batch_size = (int) $query_args['per_page'];
 		$failed_ids = array();
 		$last_error = '';
+		$gave_up    = false;
 
 		/*
 		 * Actions that could not be canceled still match the query, and are skipped so that the rest can still be
@@ -1077,15 +1086,21 @@ AND args = %s
 				 */
 				do_action( 'action_scheduler_bulk_cancel_actions', $action_ids );
 			}
+
+			if ( $batch_size > 0 && count( $failed_ids ) >= self::BULK_CANCEL_MAX_FAILED_BATCHES * $batch_size ) {
+				$gave_up = true;
+				break;
+			}
 		}
 
 		if ( ! empty( $failed_ids ) ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			error_log(
 				sprintf(
-					'Action Scheduler: unable to cancel %1$d action(s), including %2$s. %3$s',
+					'Action Scheduler: unable to cancel %1$d action(s), including %2$s.%3$s %4$s',
 					count( $failed_ids ),
 					implode( ', ', array_slice( $failed_ids, 0, 10 ) ),
+					$gave_up ? ' Cancellation stopped early, so any other matching actions were not attempted.' : '',
 					$last_error
 				)
 			);

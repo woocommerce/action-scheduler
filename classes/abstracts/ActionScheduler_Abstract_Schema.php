@@ -13,6 +13,16 @@
 abstract class ActionScheduler_Abstract_Schema {
 
 	/**
+	 * The schemas bundled with Action Scheduler, whose tables are verified after an update.
+	 *
+	 * @var string[]
+	 */
+	private const VERIFIED_SCHEMA_CLASSES = array(
+		'ActionScheduler_StoreSchema',
+		'ActionScheduler_LoggerSchema',
+	);
+
+	/**
 	 * Increment this value in derived class to trigger a schema update.
 	 *
 	 * @var int
@@ -71,9 +81,13 @@ abstract class ActionScheduler_Abstract_Schema {
 
 			/*
 			 * An upgrade that failed (for instance, an ALTER TABLE that timed out) is left to be retried once the lock
-			 * expires. New installs are not verified, as nothing limits how often they would be retried.
+			 * expires. New installs are not verified, as nothing limits how often they would be retried. Nor are
+			 * schemas other than our own: in those, lines such as constraints would always be reported as missing
+			 * columns by dbDelta(), and the update would never be marked complete.
 			 */
-			if ( empty( $this->db_version ) || $this->tables_match_definitions() ) {
+			$verify = ! empty( $this->db_version ) && in_array( static::class, self::VERIFIED_SCHEMA_CLASSES, true );
+
+			if ( ! $verify || $this->tables_match_definitions() ) {
 				$this->mark_schema_update_complete();
 			}
 		}
@@ -176,20 +190,11 @@ abstract class ActionScheduler_Abstract_Schema {
 	/**
 	 * Confirms that each table, and each column in its definition, now exists.
 	 *
-	 * Indexes and column types are not checked, as site operators may tune those deliberately. Schemas other than the
-	 * ones bundled with Action Scheduler are not checked at all.
+	 * Indexes and column types are not checked, as site operators may tune those deliberately.
 	 *
 	 * @return bool
 	 */
 	private function tables_match_definitions(): bool {
-		/*
-		 * Only our own definitions are known to be fully understood by dbDelta(). In other definitions, lines such as
-		 * constraints would always be reported as missing columns, and the update would never be marked complete.
-		 */
-		if ( ! in_array( static::class, array( 'ActionScheduler_StoreSchema', 'ActionScheduler_LoggerSchema' ), true ) ) {
-			return true;
-		}
-
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
 		foreach ( $this->tables as $table ) {

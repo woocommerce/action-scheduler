@@ -1894,6 +1894,23 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		}
 	}
 
+	public function test_every_bundled_schema_is_verified_after_an_update() {
+		$verified = ( new ReflectionClass( 'ActionScheduler_Abstract_Schema' ) )->getConstant( 'VERIFIED_SCHEMA_CLASSES' );
+		$bundled  = array();
+
+		foreach ( glob( ActionScheduler::plugin_path( 'classes/schema/*.php' ) ) as $file ) {
+			$class = basename( $file, '.php' );
+			if ( is_subclass_of( $class, 'ActionScheduler_Abstract_Schema' ) ) {
+				$bundled[] = $class;
+			}
+		}
+
+		sort( $verified );
+		sort( $bundled );
+		$this->assertNotEmpty( $bundled, 'The bundled schemas are found.' );
+		$this->assertSame( $bundled, $verified, 'Each bundled schema is listed in ActionScheduler_Abstract_Schema::VERIFIED_SCHEMA_CLASSES.' );
+	}
+
 	/**
 	 * Filter callback that turns the query adding the unique_key column into one that fails.
 	 *

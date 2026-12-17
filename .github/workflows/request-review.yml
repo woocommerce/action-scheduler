@@ -1,0 +1,23 @@
+name: Request team review
+
+# Asks the WordPress.com broker to request a Chronos review on pull requests from outside the team.
+# The broker checks team membership and makes the request with the org's review requests app, so this
+# repo stores no token. Requesting the team triggers its code review auto-assignment.
+# See https://github.com/Automattic/a8c-workflows/blob/trunk/docs/request-team-review.md
+#
+# pull_request_target always runs this file from the default branch, never from the pull request, and the shared
+# workflow never checks out or runs pull request code.
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review, reopened]
+
+permissions: {}
+
+jobs:
+  request-review:
+    uses: Automattic/a8c-workflows/.github/workflows/request-team-review.yml@490a450bbdebe861724d35bba277bf6e97b1560a # v1.1.0
+    permissions:
+      id-token: write
+    with:
+      team: chronos

@@ -234,6 +234,61 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		$this->assertStringContainsString( "Action Scheduler: unable to cancel 1 action(s), including {$stuck_id}.", stream_get_contents( $error_capture ) );
 	}
 
+	public function test_bulk_cancel_accepts_actions_canceled_concurrently() {
+		$store       = new ActionScheduler_DBStore();
+		$hook        = 'as_test_bulk_cancel_' . md5( wp_rand() );
+		$schedule    = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '+1 day' ) );
+		$action_ids  = array();
+		$hook_calls  = array();
+		$bulk_update = 0;
+		for ( $i = 0; $i < 3; $i++ ) {
+			$action_ids[] = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) );
+		}
+		$concurrent_id = $action_ids[1];
+
+		$on_cancel = function ( $canceled ) use ( &$hook_calls ) {
+			$ids = array_map( 'intval', $canceled );
+			sort( $ids );
+			$hook_calls[] = $ids;
+		};
+
+		// Just before the bulk update, have "another process" cancel one of the batch's actions.
+		$cancel_one_first = function ( $sql ) use ( $concurrent_id, &$bulk_update ) {
+			global $wpdb;
+
+			if ( 0 !== strpos( $sql, "UPDATE {$wpdb->actionscheduler_actions} SET status = 'canceled'" ) ) {
+				return $sql;
+			}
+
+			if ( 1 === ++$bulk_update ) {
+				$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->actionscheduler_actions} SET `status` = 'canceled' WHERE action_id = %d", $concurrent_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			}
+
+			return $sql;
+		};
+
+		$error_capture    = tmpfile();
+		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		add_filter( 'query', $cancel_one_first );
+		add_action( 'action_scheduler_bulk_cancel_actions', $on_cancel );
+
+		try {
+			$store->cancel_actions_by_hook( $hook );
+		} finally {
+			remove_filter( 'query', $cancel_one_first );
+			remove_action( 'action_scheduler_bulk_cancel_actions', $on_cancel );
+			ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+
+		foreach ( $action_ids as $action_id ) {
+			$this->assertSame( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $action_id ), 'Every action ends up canceled.' );
+		}
+		$this->assertSame( 1, $bulk_update, 'The bulk update runs once.' );
+		$this->assertSame( array( $action_ids ), $hook_calls, 'The bulk cancel hook fires once, with the whole batch.' );
+		$this->assertStringNotContainsString( 'unable to cancel', stream_get_contents( $error_capture ), 'Actions canceled elsewhere are not reported as failures.' );
+	}
+
 	public function test_cancel_actions_by_group() {
 		$store   = new ActionScheduler_DBStore();
 		$actions = array();

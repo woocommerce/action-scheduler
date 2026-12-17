@@ -226,6 +226,58 @@ class ActionScheduler_QueueCleaner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * @testdox A timed-out action that cannot be marked as failed is logged and skipped, rather than stopping the others.
+	 */
+	public function test_mark_failures_continues_past_an_action_that_cannot_be_updated() {
+		$store    = new ActionScheduler_DBStore();
+		$hook     = 'as_test_mark_failures_' . md5( wp_rand() );
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 day ago' ) );
+		$stuck_id = $store->save_action( new ActionScheduler_Action( $hook, array( 1 ), $schedule ) );
+		$other_id = $store->save_action( new ActionScheduler_Action( $hook, array( 2 ), $schedule ) );
+
+		// Both actions were interrupted by an uncatchable fatal error.
+		$store->log_execution( $stuck_id );
+		$store->log_execution( $other_id );
+
+		// Make the query that marks the first action as failed update no rows, as it would if that query failed.
+		$update_no_rows = function ( $sql ) use ( $stuck_id ) {
+			global $wpdb;
+
+			if ( 0 !== strpos( $sql, "UPDATE `{$wpdb->actionscheduler_actions}` SET `status` = 'failed'" ) ) {
+				return $sql;
+			}
+
+			return str_replace( "WHERE `action_id` = {$stuck_id}", 'WHERE `action_id` = 0', $sql );
+		};
+
+		$failed_hook_ids = array();
+		$on_failed       = function ( $action_id ) use ( &$failed_hook_ids ) {
+			$failed_hook_ids[] = (int) $action_id;
+		};
+
+		$error_capture    = tmpfile();
+		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		add_filter( 'query', $update_no_rows );
+		add_filter( 'action_scheduler_failure_period', '__return_zero' );
+		add_action( 'action_scheduler_failed_action', $on_failed );
+
+		try {
+			( new ActionScheduler_QueueCleaner( $store ) )->mark_failures();
+		} finally {
+			remove_filter( 'query', $update_no_rows );
+			remove_filter( 'action_scheduler_failure_period', '__return_zero' );
+			remove_action( 'action_scheduler_failed_action', $on_failed );
+			ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+
+		$this->assertSame( ActionScheduler_Store::STATUS_RUNNING, $store->get_status( $stuck_id ), 'The action that could not be updated is left as it was.' );
+		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, $store->get_status( $other_id ), 'The other action is still marked as failed.' );
+		$this->assertSame( array( $other_id ), $failed_hook_ids, 'The failed action hook only fires for the action that was marked as failed.' );
+		$this->assertStringContainsString( "while marking timed-out action {$stuck_id} as failed", stream_get_contents( $error_capture ) );
+	}
+
+	/**
 	 * Ensures deleting old actions in stock state handles failed actions as well.
 	 *
 	 * @return void

@@ -115,6 +115,112 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		}
 	}
 
+	/**
+	 * @testdox Bulk cancellation skips a batch that fails to update, and cancels the rest.
+	 */
+	public function test_bulk_cancel_skips_a_batch_that_fails() {
+		$store = new ActionScheduler_DBStore();
+
+		list( $stuck_id, $other_id ) = $this->save_actions( $store, 2 );
+
+		$hook_ids = $this->record_bulk_cancel_hook();
+		$failures = 0;
+
+		// Any batch containing the stuck action fails, a limited number of times so a regression cannot hang the test.
+		add_filter(
+			'query',
+			function ( $sql ) use ( $stuck_id, &$failures ) {
+				return $this->is_bulk_cancel_update( $sql, $stuck_id ) && ++$failures <= 10 ? 'SELECT * FROM as_test_table_that_does_not_exist' : $sql;
+			}
+		);
+
+		$this->capture_error_log(
+			function () use ( $store ) {
+				$this->bulk_cancel( $store, 1 );
+			}
+		);
+
+		$this->assertSame(
+			array(
+				$stuck_id => ActionScheduler_Store::STATUS_PENDING,
+				$other_id => ActionScheduler_Store::STATUS_CANCELED,
+			),
+			$this->get_statuses( $store, array( $stuck_id, $other_id ) )
+		);
+		$this->assertSame( array( $other_id ), $hook_ids->getArrayCopy(), 'The hook only receives the canceled action.' );
+	}
+
+	/**
+	 * @testdox Bulk cancellation tells actions canceled elsewhere apart from actions it could not cancel.
+	 */
+	public function test_bulk_cancel_handles_a_partly_updated_batch() {
+		global $wpdb;
+
+		$store = new ActionScheduler_DBStore();
+
+		list( $canceled_elsewhere, $stuck_id, $other_id ) = $this->save_actions( $store, 3 );
+
+		$hook_ids = $this->record_bulk_cancel_hook();
+		$updates  = 0;
+
+		// Just before the update, another process cancels one action, and the update itself skips another.
+		add_filter(
+			'query',
+			function ( $sql ) use ( $canceled_elsewhere, $stuck_id, &$updates, $wpdb ) {
+				if ( ! $this->is_bulk_cancel_update( $sql ) || ++$updates > 10 ) {
+					return $sql;
+				}
+				if ( 1 === $updates ) {
+					$wpdb->query( "UPDATE {$wpdb->actionscheduler_actions} SET `status` = 'canceled' WHERE action_id = {$canceled_elsewhere}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				}
+				return "{$sql} AND action_id <> {$stuck_id}";
+			}
+		);
+
+		$log = $this->capture_error_log(
+			function () use ( $store ) {
+				$store->cancel_actions_by_hook( 'as_test_bulk_cancel' );
+			}
+		);
+
+		$this->assertSame(
+			array(
+				$canceled_elsewhere => ActionScheduler_Store::STATUS_CANCELED,
+				$stuck_id           => ActionScheduler_Store::STATUS_PENDING,
+				$other_id           => ActionScheduler_Store::STATUS_CANCELED,
+			),
+			$this->get_statuses( $store, array( $canceled_elsewhere, $stuck_id, $other_id ) )
+		);
+		$this->assertSame( array( $canceled_elsewhere, $other_id ), $hook_ids->getArrayCopy(), 'The hook receives every canceled action.' );
+		$this->assertStringContainsString( "unable to cancel 1 action(s), including {$stuck_id}.", $log );
+	}
+
+	/**
+	 * @testdox Bulk cancellation stops once three batches' worth of actions have failed.
+	 */
+	public function test_bulk_cancel_stops_once_too_many_actions_fail() {
+		$store   = new ActionScheduler_DBStore();
+		$updates = 0;
+		$this->save_actions( $store, 10 );
+
+		// Every update fails, a limited number of times so a regression cannot hang the test.
+		add_filter(
+			'query',
+			function ( $sql ) use ( &$updates ) {
+				return $this->is_bulk_cancel_update( $sql ) && ++$updates <= 20 ? 'SELECT * FROM as_test_table_that_does_not_exist' : $sql;
+			}
+		);
+
+		$log = $this->capture_error_log(
+			function () use ( $store ) {
+				$this->bulk_cancel( $store, 2 );
+			}
+		);
+
+		$this->assertSame( 3, $updates, 'Three batches of two are attempted, out of five.' );
+		$this->assertStringContainsString( 'Cancellation stopped early', $log );
+	}
+
 	public function test_cancel_actions_by_group() {
 		$store   = new ActionScheduler_DBStore();
 		$actions = array();
@@ -1716,6 +1822,197 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 			// Schema updates can implicitly commit the test transaction (and with it, the lock), so commit its removal too.
 			self::commit_transaction();
 		}
+	}
+
+	/**
+	 * @testdox A schema update that fails to add a column is not marked complete, and is retried once the lock expires.
+	 */
+	public function test_failed_schema_update_is_not_marked_complete() {
+		global $wpdb;
+
+		$option_name = 'schema-' . ActionScheduler_StoreSchema::class;
+
+		$this->release_schema_update_lock();
+		$this->drop_unique_key_column();
+		update_option( $option_name, '9.0.1' );
+		add_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+
+		try {
+			$this->capture_error_log(
+				function () {
+					( new ActionScheduler_StoreSchema() )->register_tables();
+				}
+			);
+			$this->assertSame( '9.0.1', get_option( $option_name ), 'The schema version is left unchanged when the column could not be added.' );
+
+			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+			$this->release_schema_update_lock();
+
+			( new ActionScheduler_StoreSchema() )->register_tables();
+			$this->assertTrue( version_compare( get_option( $option_name ), '10', '>=' ), 'The retried update is marked complete.' );
+		} finally {
+			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+			( new ActionScheduler_StoreSchema() )->register_tables( true );
+			$this->release_schema_update_lock();
+			self::commit_transaction();
+		}
+	}
+
+	/**
+	 * @testdox A new install is marked complete even if a column could not be added, so it is not retried on every request.
+	 */
+	public function test_new_install_is_marked_complete_without_verification() {
+		$option_name = 'schema-' . ActionScheduler_StoreSchema::class;
+
+		$this->release_schema_update_lock();
+		$this->drop_unique_key_column();
+		delete_option( $option_name );
+		add_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+
+		try {
+			( new ActionScheduler_StoreSchema() )->register_tables();
+			$this->assertTrue( version_compare( get_option( $option_name ), '10', '>=' ), 'The new install is marked complete.' );
+		} finally {
+			remove_filter( 'query', array( $this, 'fail_unique_key_column_addition' ) );
+			( new ActionScheduler_StoreSchema() )->register_tables( true );
+			$this->release_schema_update_lock();
+			self::commit_transaction();
+		}
+	}
+
+	/**
+	 * Filter callback that turns the query adding the unique_key column into one that fails.
+	 *
+	 * @param string $sql SQL query.
+	 *
+	 * @return string
+	 */
+	public function fail_unique_key_column_addition( $sql ) {
+		return false !== strpos( $sql, 'ADD COLUMN unique_key' ) ? 'SELECT * FROM as_test_table_that_does_not_exist' : $sql;
+	}
+
+	/**
+	 * Drops the unique_key column (and with it, its index), clearing wpdb's cached column metadata.
+	 */
+	private function drop_unique_key_column(): void {
+		global $wpdb;
+
+		$wpdb->query( "ALTER TABLE {$wpdb->actionscheduler_actions} DROP COLUMN unique_key" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		$property = new ReflectionProperty( $wpdb, 'col_meta' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		$property->setValue( $wpdb, array() );
+	}
+
+	/**
+	 * Saves pending actions for the hook the bulk cancellation tests use.
+	 *
+	 * @param ActionScheduler_DBStore $store Store.
+	 * @param int                     $count Number of actions.
+	 *
+	 * @return int[] Action IDs, in ascending order.
+	 */
+	private function save_actions( ActionScheduler_DBStore $store, int $count ): array {
+		$schedule   = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '+1 day' ) );
+		$action_ids = array();
+		for ( $i = 0; $i < $count; $i++ ) {
+			$action_ids[] = $store->save_action( new ActionScheduler_Action( 'as_test_bulk_cancel', array( $i ), $schedule ) );
+		}
+		return $action_ids;
+	}
+
+	/**
+	 * Cancels the bulk cancellation tests' actions, in batches of the given size.
+	 *
+	 * @param ActionScheduler_DBStore $store    Store.
+	 * @param int                     $per_page Batch size.
+	 */
+	private function bulk_cancel( ActionScheduler_DBStore $store, int $per_page ): void {
+		$method = new ReflectionMethod( $store, 'bulk_cancel_actions' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+		$method->invoke(
+			$store,
+			array(
+				'hook'     => 'as_test_bulk_cancel',
+				'per_page' => $per_page,
+			)
+		);
+	}
+
+	/**
+	 * Whether a query is the bulk cancellation update, optionally only one that includes the given action.
+	 *
+	 * @param string   $sql       SQL query.
+	 * @param int|null $action_id Action ID.
+	 *
+	 * @return bool
+	 */
+	private function is_bulk_cancel_update( string $sql, ?int $action_id = null ): bool {
+		global $wpdb;
+
+		if ( 0 !== strpos( $sql, "UPDATE {$wpdb->actionscheduler_actions} SET status = 'canceled'" ) ) {
+			return false;
+		}
+
+		return null === $action_id || ( preg_match( '/IN \(([\d,\s]+)\)/', $sql, $matches ) && in_array( $action_id, array_map( 'intval', explode( ',', $matches[1] ) ), true ) );
+	}
+
+	/**
+	 * Records the action IDs passed to the bulk cancel hook.
+	 *
+	 * @return ArrayObject Action IDs, kept in ascending order.
+	 */
+	private function record_bulk_cancel_hook(): ArrayObject {
+		$ids = new ArrayObject();
+		add_action(
+			'action_scheduler_bulk_cancel_actions',
+			function ( $action_ids ) use ( $ids ) {
+				$all = array_merge( $ids->getArrayCopy(), array_map( 'intval', $action_ids ) );
+				sort( $all );
+				$ids->exchangeArray( $all );
+			}
+		);
+		return $ids;
+	}
+
+	/**
+	 * Gets the status of each action.
+	 *
+	 * @param ActionScheduler_DBStore $store      Store.
+	 * @param int[]                   $action_ids Action IDs.
+	 *
+	 * @return string[] Statuses, keyed by action ID.
+	 */
+	private function get_statuses( ActionScheduler_DBStore $store, array $action_ids ): array {
+		$statuses = array();
+		foreach ( $action_ids as $action_id ) {
+			$statuses[ $action_id ] = $store->get_status( $action_id );
+		}
+		return $statuses;
+	}
+
+	/**
+	 * Runs a callback, returning what it wrote to the error log.
+	 *
+	 * @param callable $callback Callback.
+	 *
+	 * @return string
+	 */
+	private function capture_error_log( callable $callback ): string {
+		$capture  = tmpfile();
+		$original = ini_set( 'error_log', stream_get_meta_data( $capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		try {
+			$callback();
+		} finally {
+			ini_set( 'error_log', $original ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+
+		return (string) stream_get_contents( $capture );
 	}
 
 	/**

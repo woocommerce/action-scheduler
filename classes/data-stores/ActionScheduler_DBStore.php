@@ -1067,6 +1067,14 @@ AND args = %s
 			}
 
 			if ( ! empty( $action_ids ) ) {
+				/**
+				 * Fires after a batch of actions has been canceled.
+				 *
+				 * @since 3.0.0
+				 * @since 4.3.0 Actions that could not be canceled are left out.
+				 *
+				 * @param int[] $action_ids IDs of the actions that were canceled.
+				 */
 				do_action( 'action_scheduler_bulk_cancel_actions', $action_ids );
 			}
 		}

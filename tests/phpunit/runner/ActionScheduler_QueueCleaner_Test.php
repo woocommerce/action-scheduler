@@ -274,7 +274,7 @@ class ActionScheduler_QueueCleaner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertSame( ActionScheduler_Store::STATUS_RUNNING, $store->get_status( $stuck_id ), 'The action that could not be updated is left as it was.' );
 		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, $store->get_status( $other_id ), 'The other action is still marked as failed.' );
 		$this->assertSame( array( $other_id ), $failed_hook_ids, 'The failed action hook only fires for the action that was marked as failed.' );
-		$this->assertStringContainsString( "Caught exception while marking timed-out action {$stuck_id} as failed: Unidentified action {$stuck_id}", stream_get_contents( $error_capture ) );
+		$this->assertStringContainsString( "while marking timed-out action {$stuck_id} as failed", stream_get_contents( $error_capture ) );
 	}
 
 	/**

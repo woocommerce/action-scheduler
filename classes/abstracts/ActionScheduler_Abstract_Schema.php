@@ -202,7 +202,7 @@ abstract class ActionScheduler_Abstract_Schema {
 			foreach ( dbDelta( $definition, false ) as $pending_change ) {
 				if ( 0 === strpos( $pending_change, 'Created table' ) || 0 === strpos( $pending_change, 'Added column' ) ) {
 					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-					error_log( sprintf( 'Action Scheduler: the schema update for %1$s did not complete (%2$s), and will be retried.', $table, $pending_change ) );
+					error_log( sprintf( 'Action Scheduler: the schema update for %1$s did not complete (%2$s).', $table, $pending_change ) );
 					return false;
 				}
 			}

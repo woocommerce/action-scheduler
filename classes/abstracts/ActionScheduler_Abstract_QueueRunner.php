@@ -37,6 +37,16 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	private $created_time;
 
 	/**
+	 * Tracks the recurring or cron action being processed in the current request, for as_unschedule_current_action().
+	 *
+	 * Null while no recurring or cron action is being processed. Otherwise, true if the action has been unscheduled
+	 * while it was being processed (in which case its next instance will not be scheduled), and false if it has not.
+	 *
+	 * @var bool|null
+	 */
+	private static $current_action_unscheduled = null;
+
+	/**
 	 * ActionScheduler_Abstract_QueueRunner constructor.
 	 *
 	 * @param ActionScheduler_Store|null             $store Store object.
@@ -84,9 +94,17 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		 * exceptions (and an exception thrown from a catch block cannot be caught by a later catch block in the *same*
 		 * structure).
 		 */
-		$valid_action     = true;
-		$rescheduled      = false;
-		$reschedule_error = null;
+		$valid_action             = true;
+		$rescheduled              = false;
+		$reschedule_error         = null;
+		$recurrence_unscheduled   = false;
+		$outer_action_unscheduled = self::$current_action_unscheduled;
+
+		/*
+		 * Until this action is known to be a recurring one, as_unschedule_current_action() has nothing to unschedule. If
+		 * this action is being processed from within another action, the state of that action is restored afterward.
+		 */
+		self::$current_action_unscheduled = null;
 		try {
 			try {
 				do_action( 'action_scheduler_before_execute', $action_id, $context );
@@ -104,6 +122,11 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 					$valid_action = false;
 					$this->cancel_corrupted_action( $action_id );
 					return;
+				}
+
+				if ( $action->get_schedule()->is_recurring() ) {
+					// Allow as_unschedule_current_action() to stop the next instance of this action from being scheduled.
+					self::$current_action_unscheduled = false;
 				}
 
 				$this->store->log_execution( $action_id );
@@ -158,7 +181,7 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 					$rescheduled = true;
 
 					try {
-						$this->schedule_next_instance( $action, $action_id );
+						$this->schedule_next_instance_unless_unscheduled( $action, $action_id, true === self::$current_action_unscheduled );
 					} catch ( Throwable $e ) {
 						// The action ran successfully, so it should still be marked complete. The error is re-thrown below.
 						$reschedule_error = $e;
@@ -176,16 +199,39 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 			$this->handle_action_error( $action_id, $e, $context, $valid_action );
 		} finally {
 			restore_error_handler();
+
+			// Note if this action was unscheduled (for the reschedule below), then restore the state of any outer action.
+			$recurrence_unscheduled           = true === self::$current_action_unscheduled;
+			self::$current_action_unscheduled = $outer_action_unscheduled;
 		}
 
 		// Failed actions are rescheduled only after being marked as failed, as schedule_next_instance() relies on that.
 		if ( ! $rescheduled && isset( $action ) && ( $action instanceof ActionScheduler_Action ) && $action->get_schedule()->is_recurring() ) {
-			$this->schedule_next_instance( $action, $action_id );
+			$this->schedule_next_instance_unless_unscheduled( $action, $action_id, $recurrence_unscheduled );
 		}
 
 		if ( null !== $reschedule_error ) {
 			throw $reschedule_error;
 		}
+	}
+
+	/**
+	 * Stops the next instance of the recurring or cron action being processed in the current request from being
+	 * scheduled.
+	 *
+	 * @since 4.3.0
+	 * @internal Use as_unschedule_current_action() instead.
+	 *
+	 * @return bool True if a recurring or cron action is being processed, false otherwise.
+	 */
+	public static function unschedule_current_action() {
+		if ( null === self::$current_action_unscheduled ) {
+			return false;
+		}
+
+		self::$current_action_unscheduled = true;
+
+		return true;
 	}
 
 	/**
@@ -296,6 +342,26 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		} catch ( Exception $e ) {
 			do_action( 'action_scheduler_failed_to_schedule_next_instance', $action_id, $e, $action );
 		}
+	}
+
+	/**
+	 * Schedules the next instance of a recurring action, unless the action was unscheduled while it was running.
+	 *
+	 * @param ActionScheduler_Action $action      Action.
+	 * @param int                    $action_id   Action ID.
+	 * @param bool                   $unscheduled If the action was unscheduled while it was running.
+	 */
+	private function schedule_next_instance_unless_unscheduled( ActionScheduler_Action $action, $action_id, $unscheduled ) {
+		if ( $unscheduled ) {
+			ActionScheduler_Logger::instance()->log(
+				$action_id,
+				__( 'This action was unscheduled while it was running. A new instance will not be scheduled.', 'action-scheduler' )
+			);
+
+			return;
+		}
+
+		$this->schedule_next_instance( $action, $action_id );
 	}
 
 	/**

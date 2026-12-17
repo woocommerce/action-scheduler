@@ -260,6 +260,10 @@ function as_schedule_cron_action( $timestamp, $schedule, $hook, $args = array(),
  * then the following instance will never be scheduled (or exist), which is effectively the same as being unscheduled
  * by this method also.
  *
+ * The next instance of a recurring or cron action is only scheduled once the current instance has finished running, so
+ * there is no next instance for this function to find while the current one runs. To unschedule a recurring or cron
+ * action from within its own callback, use as_unschedule_current_action() instead.
+ *
  * @param string $hook The hook that the job will trigger.
  * @param array  $args Args that would have been passed to the job.
  * @param string $group The group the job is assigned to.
@@ -307,6 +311,8 @@ function as_unschedule_action( $hook, $args = array(), $group = '' ) {
 /**
  * Cancel all occurrences of a scheduled action.
  *
+ * To unschedule a recurring or cron action from within its own callback, use as_unschedule_current_action() instead.
+ *
  * @param string $hook The hook that the job will trigger.
  * @param array  $args Args that would have been passed to the job.
  * @param string $group The group the job is assigned to.
@@ -328,6 +334,31 @@ function as_unschedule_all_actions( $hook, $args = array(), $group = '' ) {
 	do {
 		$unscheduled_action = as_unschedule_action( $hook, $args, $group );
 	} while ( ! empty( $unscheduled_action ) );
+}
+
+/**
+ * Cancel the next occurrence of the recurring or cron action that is currently being run.
+ *
+ * The next instance of a recurring or cron action is only scheduled once the current instance has finished running, so
+ * there is no next instance for as_unschedule_action() or as_unschedule_all_actions() to cancel while it runs. Call
+ * this from within the action's callback instead, to stop the next instance from being scheduled. The current instance
+ * still completes (or fails) as usual.
+ *
+ * Only the action being run in the current request is affected. Other actions, including any other pending or running
+ * instances of the same recurring or cron action, are left as they are.
+ *
+ * @since 4.3.0
+ *
+ * @return bool True if a recurring or cron action is being run in the current request, and its next instance will not
+ *              be scheduled. False otherwise, for example if this is called from the callback of a single or async
+ *              action, or while no action is being run.
+ */
+function as_unschedule_current_action(): bool {
+	if ( ! ActionScheduler::is_initialized( __FUNCTION__ ) ) {
+		return false;
+	}
+
+	return ActionScheduler_Abstract_QueueRunner::unschedule_current_action();
 }
 
 /**
@@ -521,6 +552,7 @@ function as_supports( string $feature ): bool {
 		'large_args',
 		'schema_tables_exist',
 		'uninstall_bootstrap',
+		'unschedule_current_action',
 	);
 
 	return in_array( $feature, $supported_features, true );

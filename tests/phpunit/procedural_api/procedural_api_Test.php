@@ -199,6 +199,17 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * Outside of an action's callback, there is no running action for as_unschedule_current_action() to unschedule.
+	 */
+	public function test_unschedule_current_action_while_no_action_is_running() {
+		$hook      = md5( wp_rand() );
+		$action_id = as_schedule_recurring_action( time() + HOUR_IN_SECONDS, HOUR_IN_SECONDS, $hook );
+
+		$this->assertFalse( as_unschedule_current_action() );
+		$this->assertEquals( ActionScheduler_Store::STATUS_PENDING, ActionScheduler::store()->get_status( $action_id ), 'Pending actions should not be affected.' );
+	}
+
+	/**
 	 * @dataProvider provider_time_hook_args_group
 	 */
 	public function test_unschedule_all( $time, $hook, $args, $group ) {
@@ -471,6 +482,7 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 	public function test_as_supports_for_supported_feature() {
 		$this->assertTrue( as_supports( 'ensure_recurring_actions_hook' ) );
 		$this->assertTrue( as_supports( 'uninstall_bootstrap' ) );
+		$this->assertTrue( as_supports( 'unschedule_current_action' ) );
 	}
 
 	/**

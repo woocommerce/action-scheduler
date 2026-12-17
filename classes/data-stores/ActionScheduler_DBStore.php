@@ -997,7 +997,6 @@ AND args = %s
 			return;
 		}
 
-		$action_ids = true;
 		$query_args = wp_parse_args(
 			$query_args,
 			array(
@@ -1006,11 +1005,27 @@ AND args = %s
 				'orderby'  => 'none',
 			)
 		);
+		$batch_size = (int) $query_args['per_page'];
+		$failed_ids = array();
+		$last_error = '';
 
-		while ( $action_ids ) {
-			$action_ids = $this->query_actions( $query_args );
+		/*
+		 * Actions that could not be canceled still match the query, and are skipped so that the rest can still be
+		 * canceled. Fetching one extra row per skipped action means each batch is filled by actions not yet attempted,
+		 * whatever order the rows are returned in (they are deliberately left unsorted, to avoid a filesort).
+		 */
+		while ( true ) {
+			if ( $batch_size > 0 ) {
+				$query_args['per_page'] = $batch_size + count( $failed_ids );
+			}
+
+			$action_ids = array_values( array_diff( $this->query_actions( $query_args ), $failed_ids ) );
 			if ( empty( $action_ids ) ) {
 				break;
+			}
+
+			if ( $batch_size > 0 ) {
+				$action_ids = array_slice( $action_ids, 0, $batch_size );
 			}
 
 			$format     = array_fill( 0, count( $action_ids ), '%d' );
@@ -1025,14 +1040,47 @@ AND args = %s
 				)
 			);
 
-			// If nothing was canceled, the same actions would be found again on every pass, so stop here.
-			if ( empty( $updated ) ) {
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-				error_log( sprintf( 'Action Scheduler: unable to cancel actions %1$s: %2$s', implode( ', ', $action_ids ), $wpdb->last_error ) );
-				break;
+			if ( false === $updated ) {
+				$last_error   = $wpdb->last_error;
+				$not_canceled = $action_ids;
+			} elseif ( $updated < count( $action_ids ) ) {
+				// Some rows were not updated, so find out which.
+				$not_canceled = $wpdb->get_col(
+					$wpdb->prepare(
+						"SELECT action_id FROM {$wpdb->actionscheduler_actions} WHERE action_id IN {$query_in} AND status <> %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+						array_merge( $action_ids, array( self::STATUS_CANCELED ) )
+					)
+				);
+
+				// If that cannot be determined, skip the whole batch rather than risk fetching the same actions forever.
+				if ( '' !== $wpdb->last_error ) {
+					$last_error   = $wpdb->last_error;
+					$not_canceled = $action_ids;
+				}
+			} else {
+				$not_canceled = array();
 			}
 
-			do_action( 'action_scheduler_bulk_cancel_actions', $action_ids );
+			if ( ! empty( $not_canceled ) ) {
+				$failed_ids = array_merge( $failed_ids, $not_canceled );
+				$action_ids = array_values( array_diff( $action_ids, $not_canceled ) );
+			}
+
+			if ( ! empty( $action_ids ) ) {
+				do_action( 'action_scheduler_bulk_cancel_actions', $action_ids );
+			}
+		}
+
+		if ( ! empty( $failed_ids ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log(
+				sprintf(
+					'Action Scheduler: unable to cancel %1$d action(s), including %2$s. %3$s',
+					count( $failed_ids ),
+					implode( ', ', array_slice( $failed_ids, 0, 10 ) ),
+					$last_error
+				)
+			);
 		}
 	}
 

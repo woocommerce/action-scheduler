@@ -94,7 +94,7 @@ class ActionScheduler_ActionFactory {
 	 *
 	 * @param string $hook  The hook to trigger when this action runs.
 	 * @param array  $args  Args to pass when the hook is triggered.
-	 * @param int    $when  Unix timestamp when the action will run.
+	 * @param int    $when  Unix timestamp when the action becomes due to run.
 	 * @param string $group A group to put the action in.
 	 *
 	 * @return int The ID of the stored action.
@@ -108,7 +108,7 @@ class ActionScheduler_ActionFactory {
 	 *
 	 * @param string $hook The hook to trigger when this action runs.
 	 * @param array  $args Args to pass when the hook is triggered.
-	 * @param int    $when Unix timestamp when the action will run.
+	 * @param int    $when Unix timestamp when the action becomes due to run.
 	 * @param string $group A group to put the action in.
 	 * @param bool   $unique Whether action scheduled should be unique.
 	 *

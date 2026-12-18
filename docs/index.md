@@ -23,9 +23,11 @@ Action Scheduler is specifically designed for distribution in WordPress plugins 
 
 Action Scheduler stores the hook name, arguments and scheduled date for an action that should be triggered at some time in the future.
 
-The scheduler will attempt to run every minute by attaching itself as a callback to the `'action_scheduler_run_schedule'` hook, which is scheduled using WordPress's built-in [WP-Cron](http://codex.wordpress.org/Function_Reference/wp_cron) system. Once per minute on, it will also check on the `'shutdown'` hook of WP Admin requests whether there are pending actions, and if there are, it will initiate a queue via an async loopback request.
+The scheduler will attempt to run every minute by attaching itself as a callback to the `'action_scheduler_run_queue'` hook, which is scheduled using WordPress's built-in [WP-Cron](http://codex.wordpress.org/Function_Reference/wp_cron) system. Once per minute on, it will also check on the `'shutdown'` hook of WP Admin requests whether there are pending actions, and if there are, it will initiate a queue via an async loopback request.
 
 When triggered, Action Scheduler will check for scheduled actions that have a due date at or before this point in time i.e. actions scheduled to run now or at sometime in the past. Action scheduled to run asynchronously, i.e. not scheduled, have a zero date, meaning they will always be due no matter when the check occurs.
+
+This means that an action's scheduled date is the earliest time it will be picked up by the queue, and not a guarantee that it will run at that exact time. See [When Actions Run](/api/#when-actions-run) for more about what can cause a delay, and how to allow for it.
 
 ### Batch Processing Background Jobs
 

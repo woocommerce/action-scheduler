@@ -128,9 +128,13 @@ function eg_define_custom_user_agent( $args ) {
 add_filter( 'as_async_request_queue_runner_post_args', 'eg_define_custom_user_agent', 10, 1 );
 ```
 
+### Will my action run at exactly the time I scheduled it for?
+
+Not necessarily. The scheduled date is the earliest time the action will be picked up by the queue. It may run later, depending on when a queue runner next starts and how many other actions are waiting. See [When Actions Run](/api/#when-actions-run) for what affects this, and how to allow for it in your code.
+
 ### My site has past-due actions; what can I do?
 
-Actions that are past-due have missed their scheduled date; because of [how WP Cron works](https://developer.wordpress.org/plugins/cron/), it is normal to have some past-due actions.
+Past-due actions are those still waiting to run after their scheduled date has passed. They have not been lost, and will run once a queue runner gets to them. Because [actions do not run at an exact time](/api/#when-actions-run), it is normal to have some past-due actions.
 
 If there are several past-due actions more than one day old, there may be something wrong with your site. If you are using WooCommerce and need help determining the issue, please [contact us on our forum page](https://wordpress.org/support/plugin/woocommerce/).
 

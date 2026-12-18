@@ -101,6 +101,7 @@ abstract class ActionScheduler_Store extends ActionScheduler_Store_Deprecated {
 	 *      @type string       $date_compare     Operator for selecting by $date param. Accepted values are '!=', '>', '>=', '<', '<=', '='. Defaults to '<='.
 	 *      @type DateTime     $modified         The last modified date of the action. Used in UTC timezone. Optional.
 	 *      @type string       $modified_compare Operator for comparing $modified param. Accepted values are '!=', '>', '>=', '<', '<=', '='. Defaults to '<='.
+	 *      @type bool         $modified_or_scheduled Use the scheduled date in the custom tables when the last attempt is missing. Defaults to false.
 	 *      @type string       $group            The group the action belongs to. Optional.
 	 *      @type bool|int     $claimed          TRUE to find claimed actions, FALSE to find unclaimed actions, an int to find a specific claim ID. Optional.
 	 *      @type int          $per_page         Number of results to return. Defaults to 5.

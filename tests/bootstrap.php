@@ -21,6 +21,23 @@ require_once __DIR__ . '/../vendor/yoast/phpunit-polyfills/phpunitpolyfills-auto
 
 $wordpress_tests_dir = getenv( 'WP_TESTS_DIR' ) ? getenv( 'WP_TESTS_DIR' ) : sys_get_temp_dir() . '/wordpress-tests-lib';
 require_once $wordpress_tests_dir . '/includes/functions.php';
+
+/**
+ * Stops deprecations being reported when testing WordPress 7.0 under PHP 8.6.
+ *
+ * WordPress 7.0 calls spl_object_hash() (deprecated in PHP 8.6) each time a hook is added or removed, which floods the
+ * output with notices. WordPress 7.1+ does not, so deprecations are still reported there. This can be removed once our
+ * minimum supported WordPress version is 7.1 or later.
+ */
+function action_scheduler_tests_silence_core_deprecations() {
+	if ( PHP_VERSION_ID >= 80600 && version_compare( $GLOBALS['wp_version'], '7.1', '<' ) ) {
+		error_reporting( error_reporting() & ~E_DEPRECATED ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions, WordPress.PHP.DiscouragedPHPFunctions
+	}
+}
+
+// WordPress resets the error reporting level as it loads, so this has to wait for a hook that fires after that.
+tests_add_filter( 'muplugins_loaded', 'action_scheduler_tests_silence_core_deprecations', 0 );
+
 require $wordpress_tests_dir . '/includes/bootstrap.php';
 
 require_once dirname( dirname( __FILE__ ) ) . '/action-scheduler.php';

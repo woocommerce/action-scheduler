@@ -131,7 +131,7 @@ zero.
 Parameters:
 
 - `$pre_option` (`int|null`) The value to return instead of the option value.
-- `$timestamp` (`int`) When the action will run.
+- `$timestamp` (`int`) The time from which to calculate when the first instance is due.
 - `$schedule` (`string`) Cron-like schedule string.
 - `$hook` (`string`) Action hook.
 - `$args` (`array`) Action arguments.
@@ -160,7 +160,7 @@ zero.
 Parameters:
 
 - `$pre_option` (`int|null`) The value to return instead of the option value.
-- `$timestamp` (`int`) When the action will run.
+- `$timestamp` (`int`) When the action becomes due to run.
 - `$interval_in_seconds` (`int`) How long to wait between runs.
 - `$hook` (`string`) Action hook.
 - `$args` (`array`) Action arguments.
@@ -189,7 +189,7 @@ zero.
 Parameters:
 
 - `$pre_option` (`int|null`) The value to return instead of the option value.
-- `$timestamp` (`int`) When the action will run.
+- `$timestamp` (`int`) When the action becomes due to run.
 - `$hook` (`string`) Action hook.
 - `$args` (`array`) Action arguments.
 - `$group` (`string`) Action group.

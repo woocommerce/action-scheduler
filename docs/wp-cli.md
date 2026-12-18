@@ -97,9 +97,9 @@ For example, consider two scheduled actions for the same subscription:
 * `scheduled_payment` scheduled for `2015-11-13 00:00:00` and
 * `scheduled_expiration` scheduled for `2015-11-13 00:01:00`.
 
-Under normal conditions, Action Scheduler will ensure the `scheduled_payment` action is run before the `scheduled_expiration` action. Because that's how they are scheduled.
+With a single queue runner, and if both actions have the same priority, the `scheduled_payment` action will normally run before the `scheduled_expiration` action, because it is scheduled for an earlier date. This order is [not guaranteed](/api/#when-actions-run), however.
 
-However, when using the `--hooks` option, the `scheduled_payment` and `scheduled_expiration` actions will be processed in separate queues. As a result, this dependency is not guaranteed.
+It becomes much less likely to hold when using the `--hooks` option, as the `scheduled_payment` and `scheduled_expiration` actions will be processed in separate queues.
 
 For example, consider a site with both:
 

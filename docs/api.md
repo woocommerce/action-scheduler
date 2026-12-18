@@ -29,6 +29,24 @@ Do not use Action Scheduler API functions prior to `'init'` hook with priority `
 - Action Scheduler provides `Action_Scheduler::is_initialized()` for use in hooks to confirm that the data stores have been initialized.
 - It also provides the `'action_scheduler_init'` action hook. It is safe to call API functions during or after this event has fired (tip: you can take advantage of WordPress's [did_action()](https://developer.wordpress.org/reference/functions/did_action/) function to check this).
 
+## When Actions Run
+
+The date you give when scheduling an action is the earliest time it will be picked up by the queue, not the exact time it will run. Once that date arrives, the action is due, and it runs as soon as a queue runner gets to it. This is done on a best effort basis: there is no upper limit on how late an action can be.
+
+How long that takes depends on:
+
+* **When a queue runner next starts.** By default, this relies on WP-Cron and on requests to the WordPress admin, so a site with little traffic may go some time without one.
+* **What else is due.** Due actions are processed in batches, in order of priority and then scheduled date (actions that have already been attempted come after those that have not). On a site with a large backlog, an action can wait minutes, hours or longer for its turn.
+* **How quickly actions are processed.** Slow callbacks, and the limits on time, memory and concurrent batches, all hold up the actions behind them.
+
+With this in mind:
+
+* If the timing matters to your callback, check the current time when it runs, rather than assuming that it matches the scheduled date. For example, confirm that a sale is still on before announcing it.
+* Do not rely on one action running before another because it was scheduled for an earlier date. If the order matters, schedule the second action from the callback of the first.
+* The interval of a recurring action is counted from when the previous instance actually ran, so any delay also pushes back the instances that follow. To stay aligned with the clock, use [`as_schedule_cron_action()`](#function-reference--as_schedule_cron_action) instead. Each instance can still run late, and any occurrences missed in the meantime are skipped rather than made up.
+
+To reduce delays, see [Background Processing at Scale](perf.md) and [WP CLI](wp-cli.md).
+
 ## Action Groups
 
 The `$group` parameter accepted by the scheduling functions is an optional label, such as your plugin's slug, that is stored alongside the action. Groups are created automatically the first time they are used.
@@ -72,7 +90,7 @@ Some details are worth bearing in mind:
 
 ### Description
 
-Enqueue an action to run one time, as soon as possible.
+Enqueue an action to run one time, as soon as possible. The action is due immediately, but still has to wait for a queue runner: see [When Actions Run](#when-actions-run).
 
 ### Usage
 
@@ -96,7 +114,7 @@ as_enqueue_async_action( $hook, $args, $group, $unique, $priority );
 
 ### Description
 
-Schedule an action to run one time at some defined point in the future.
+Schedule an action to run one time, at or after some defined point in the future.
 
 ### Usage
 
@@ -106,7 +124,7 @@ as_schedule_single_action( $timestamp, $hook, $args, $group, $unique, $priority 
 
 ### Parameters
 
-- **$timestamp** (integer)(required) The Unix timestamp representing the date you want the action to run.
+- **$timestamp** (integer)(required) The Unix timestamp from which the action is due to run. See [When Actions Run](#when-actions-run).
 - **$hook** (string)(required) Name of the action hook.
 - **$args** (array) Arguments to pass to callbacks when the hook triggers. Default: _`array()`_.
 - **$group** (string) The group to assign this job to. See [Action Groups](#action-groups). Default: _''_.
@@ -131,8 +149,8 @@ as_schedule_recurring_action( $timestamp, $interval_in_seconds, $hook, $args, $g
 
 ### Parameters
 
-- **$timestamp** (integer)(required) The Unix timestamp representing the date you want the action to run.
-- **$interval_in_seconds** (integer)(required) How long to wait between runs.
+- **$timestamp** (integer)(required) The Unix timestamp from which the first instance of the action is due to run. See [When Actions Run](#when-actions-run).
+- **$interval_in_seconds** (integer)(required) How long to wait between runs, counted from when the previous instance ran.
 - **$hook** (string)(required) Name of the action hook.
 - **$args** (array) Arguments to pass to callbacks when the hook triggers. Default: _`array()`_.
 - **$group** (string) The group to assign this job to. See [Action Groups](#action-groups). Default: _''_.
@@ -159,7 +177,7 @@ as_schedule_cron_action( $timestamp, $schedule, $hook, $args, $group, $unique, $
 
 ### Parameters
 
-- **$timestamp** (integer)(required) The Unix timestamp representing the date you want the action to run.
+- **$timestamp** (integer)(required) The Unix timestamp from which to calculate the first instance of the action, which will be due at the first time matching the cron expression. See [When Actions Run](#when-actions-run).
 - **$schedule** (string)(required) $schedule A cron-like schedule string, see http://en.wikipedia.org/wiki/Cron.
 - **$hook** (string)(required) Name of the action hook.
 - **$args** (array) Arguments to pass to callbacks when the hook triggers. Default: _`array()`_.

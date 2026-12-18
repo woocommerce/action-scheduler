@@ -10,6 +10,8 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Enqueue an action to run one time, as soon as possible
  *
+ * The action is due immediately, but will not run until a queue runner is able to process it.
+ *
  * @param string $hook The hook to trigger.
  * @param array  $args Arguments to pass when the hook triggers.
  * @param string $group The group to assign this job to.
@@ -59,7 +61,10 @@ function as_enqueue_async_action( $hook, $args = array(), $group = '', $unique =
 /**
  * Schedule an action to run one time
  *
- * @param int    $timestamp When the job will run.
+ * The action will not necessarily run at the exact time requested. It becomes due at that time, and then runs
+ * once a queue runner is able to process it.
+ *
+ * @param int    $timestamp When the job becomes due to run. It may run later than this.
  * @param string $hook The hook to trigger.
  * @param array  $args Arguments to pass when the hook triggers.
  * @param string $group The group to assign this job to.
@@ -83,7 +88,7 @@ function as_schedule_single_action( $timestamp, $hook, $args = array(), $group =
 	 * zero.
 	 *
 	 * @param int|null $pre_option The value to return instead of the option value.
-	 * @param int      $timestamp  When the action will run.
+	 * @param int      $timestamp  When the action becomes due to run.
 	 * @param string   $hook       Action hook.
 	 * @param array    $args       Action arguments.
 	 * @param string   $group      Action group.
@@ -111,7 +116,10 @@ function as_schedule_single_action( $timestamp, $hook, $args = array(), $group =
 /**
  * Schedule a recurring action
  *
- * @param int    $timestamp When the first instance of the job will run.
+ * Each instance becomes due at its scheduled time, and then runs once a queue runner is able to process it. The
+ * interval is counted from when the previous instance ran, so any delay also pushes back later instances.
+ *
+ * @param int    $timestamp When the first instance of the job becomes due to run. It may run later than this.
  * @param int    $interval_in_seconds How long to wait between runs.
  * @param string $hook The hook to trigger.
  * @param array  $args Arguments to pass when the hook triggers.
@@ -156,7 +164,7 @@ function as_schedule_recurring_action( $timestamp, $interval_in_seconds, $hook, 
 	 * zero.
 	 *
 	 * @param int|null $pre_option          The value to return instead of the option value.
-	 * @param int      $timestamp           When the action will run.
+	 * @param int      $timestamp           When the action becomes due to run.
 	 * @param int      $interval_in_seconds How long to wait between runs.
 	 * @param string   $hook                Action hook.
 	 * @param array    $args                Action arguments.
@@ -185,6 +193,8 @@ function as_schedule_recurring_action( $timestamp, $interval_in_seconds, $hook, 
 
 /**
  * Schedule an action that recurs on a cron-like schedule.
+ *
+ * Each instance becomes due at a time matching the schedule, and then runs once a queue runner is able to process it.
  *
  * @param int    $timestamp The first instance of the action will be scheduled
  *           to run at a time calculated after this timestamp matching the cron
@@ -223,7 +233,7 @@ function as_schedule_cron_action( $timestamp, $schedule, $hook, $args = array(),
 	 * zero.
 	 *
 	 * @param int|null $pre_option The value to return instead of the option value.
-	 * @param int      $timestamp  When the action will run.
+	 * @param int      $timestamp  The time from which to calculate when the first instance is due.
 	 * @param string   $schedule   Cron-like schedule string.
 	 * @param string   $hook       Action hook.
 	 * @param array    $args       Action arguments.

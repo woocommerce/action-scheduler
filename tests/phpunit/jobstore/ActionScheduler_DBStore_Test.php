@@ -696,7 +696,7 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		$now = as_get_datetime_object();
 		$store->mark_complete( $action_id );
 
-		$this->assertEquals( $now->format( 'U' ), $store->get_date( $action_id )->format( 'U' ) );
+		$this->assertEqualsWithDelta( $now->getTimestamp(), $store->get_date( $action_id )->getTimestamp(), 1 ); // Allow for the clock ticking over.
 
 		$next          = $action->get_schedule()->get_next( $now );
 		$new_action_id = $store->save_action( $action, $next );

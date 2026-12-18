@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Enhancement - Collapse long action arguments on the Scheduled Actions screen behind an expandable summary, so that a single action with large arguments no longer stretches its row far down the page.
 * Add - Add a `--poll-every-ms` option to `wp action-scheduler run`, to keep processing actions as they become due.
 * Fix - Verify that database updates succeeded, so that a failed update is retried.
 * Fix - When a timed-out action cannot be marked as failed, continue rather than halting the queue run.

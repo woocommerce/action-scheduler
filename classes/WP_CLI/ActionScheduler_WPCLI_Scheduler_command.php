@@ -6,6 +6,13 @@
 class ActionScheduler_WPCLI_Scheduler_command extends WP_CLI_Command {
 
 	/**
+	 * When polling, the longest gap (in seconds) between runs, so that routine queue maintenance (unclaiming timed-out
+	 * actions, marking dead ones as failed) still happens while no due actions are seen, or while all batch slots are
+	 * taken.
+	 */
+	private const POLL_MAINTENANCE_INTERVAL = 60;
+
+	/**
 	 * Force tables schema creation for Action Scheduler
 	 *
 	 * ## OPTIONS
@@ -70,6 +77,14 @@ class ActionScheduler_WPCLI_Scheduler_command extends WP_CLI_Command {
 	 * [--force-up-to=<limit>]
 	 * : Force execution despite the maximum number of concurrent processes being exceeded, but only while fewer than this number of batches are in progress. It never lowers the normal limit set by the `action_scheduler_queue_runner_concurrent_batches` filter. Takes precedence over --force.
 	 *
+	 * [--poll-every-ms=<milliseconds>]
+	 * : Keep running until stopped, checking for due actions at this interval and processing them in a fresh process each time. All other options are passed on to each run. Stopping the worker also stops any run in progress. Runs have no time limit, just like a standalone run: an action that never returns holds up the worker until that run is killed. On a busy queue, use --batches to cap how long a single run lasts.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     # Work through the emails group, checking for due actions every second.
+	 *     $ wp action-scheduler run --poll-every-ms=1000 --group=emails --batches=10
+	 *
 	 * @param array $args Positional arguments.
 	 * @param array $assoc_args Keyed arguments.
 	 * @throws \WP_CLI\ExitException When an error occurs.
@@ -96,6 +111,18 @@ class ActionScheduler_WPCLI_Scheduler_command extends WP_CLI_Command {
 			if ( false === $force_up_to ) {
 				WP_CLI::error( __( 'The --force-up-to value must be a positive integer.', 'action-scheduler' ) );
 			}
+		}
+
+		if ( isset( $assoc_args['poll-every-ms'] ) ) {
+			$poll_every_ms = filter_var( $assoc_args['poll-every-ms'], FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 1 ) ) );
+
+			if ( false === $poll_every_ms ) {
+				WP_CLI::error( __( 'The --poll-every-ms value must be a positive integer.', 'action-scheduler' ) );
+			}
+
+			unset( $assoc_args['poll-every-ms'] );
+			$this->poll( $poll_every_ms, $assoc_args, $hooks, $group, $force, $force_up_to );
+			return;
 		}
 
 		ActionScheduler_DataController::set_free_ticks( $free_on );
@@ -153,6 +180,101 @@ class ActionScheduler_WPCLI_Scheduler_command extends WP_CLI_Command {
 		}
 
 		return ActionScheduler::store()->get_claim_count() < $force_up_to;
+	}
+
+	/**
+	 * Keeps the queue moving until the process is stopped.
+	 *
+	 * Each pass checks, from this process, whether matching actions are due and a batch may start. If so, the run
+	 * command is launched in a fresh process with the same options, so that it claims and processes the actions exactly
+	 * as a standalone run would. Fresh processes keep memory use and state from building up, and a fatal error in an
+	 * action callback ends only that run. A run is also launched at least once every POLL_MAINTENANCE_INTERVAL seconds,
+	 * because the run command is where timed-out claims are released and dead actions are marked as failed: without
+	 * that, a claim left behind by a runner that died could block this loop indefinitely.
+	 *
+	 * Stopping (Ctrl+C, or SIGTERM sent to the process group by a process manager) also stops a run in progress, which
+	 * is the same as stopping a standalone run: an interrupted action is marked as failed once it times out.
+	 *
+	 * @param int      $interval_ms Milliseconds to wait between checks.
+	 * @param array    $assoc_args  Keyed arguments to pass on to each run, without --poll-every-ms.
+	 * @param array    $hooks       Hooks to limit the check for due actions to.
+	 * @param string   $group       Group to limit the check for due actions to.
+	 * @param bool     $force       Whether the --force flag was supplied.
+	 * @param int|null $force_up_to The --force-up-to limit, if supplied.
+	 */
+	private function poll( int $interval_ms, array $assoc_args, array $hooks, $group, bool $force, ?int $force_up_to ): void {
+		$command     = 'action-scheduler run' . \WP_CLI\Utils\assoc_args_to_str( $assoc_args );
+		$last_run_at = 0;
+
+		WP_CLI::log(
+			sprintf(
+				/* translators: %d: polling interval in milliseconds */
+				__( 'Checking for due actions every %d ms. Press Ctrl+C to stop.', 'action-scheduler' ),
+				$interval_ms
+			)
+		);
+
+		while ( true ) {
+			$maintenance_due = time() - $last_run_at >= self::POLL_MAINTENANCE_INTERVAL;
+
+			if ( $maintenance_due || ( $this->has_due_actions( $hooks, (string) $group ) && $this->can_start_batch( $force, $force_up_to ) ) ) {
+				WP_CLI::runcommand(
+					$command,
+					array(
+						'launch'     => true,
+						'exit_error' => false,
+					)
+				);
+
+				$last_run_at = time();
+			}
+
+			usleep( $interval_ms * 1000 );
+		}
+	}
+
+	/**
+	 * Determines whether any unclaimed actions matching the given hooks and group are due.
+	 *
+	 * Only a cheap check, made before launching a run: --exclude-groups is not applied, so actions in excluded groups
+	 * can still cause a run to be launched, which then finds nothing to do.
+	 *
+	 * @param array  $hooks Hooks to match. Empty matches any hook.
+	 * @param string $group Group to match. Empty matches any group.
+	 *
+	 * @return bool
+	 */
+	private function has_due_actions( array $hooks, string $group ): bool {
+		$query = array(
+			'status'   => ActionScheduler_Store::STATUS_PENDING,
+			'date'     => as_get_datetime_object(),
+			'claimed'  => false,
+			'group'    => $group,
+			'per_page' => 1,
+			'orderby'  => 'none',
+		);
+
+		foreach ( empty( $hooks ) ? array( '' ) : $hooks as $hook ) {
+			$query['hook'] = $hook;
+
+			if ( ! empty( ActionScheduler::store()->query_actions( $query ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Determines whether a run launched now would be able to start a batch, given the concurrency limit.
+	 *
+	 * @param bool     $force       Whether the --force flag was supplied.
+	 * @param int|null $force_up_to The --force-up-to limit, if supplied.
+	 *
+	 * @return bool
+	 */
+	private function can_start_batch( bool $force, ?int $force_up_to ): bool {
+		return $this->should_force_batch( $force, $force_up_to ) || ! ActionScheduler::runner()->has_maximum_concurrent_batches();
 	}
 
 	/**

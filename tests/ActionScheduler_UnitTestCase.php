@@ -78,7 +78,14 @@ class ActionScheduler_UnitTestCase extends WP_UnitTestCase {
 		$annotations = $this->getAnnotations();
 
 		if ( ! empty( $annotations['method']['runInSeparateProcess'] ) ) {
-			return parent::run( $result );
+			// Inherited by the child process: see tests/bootstrap.php.
+			putenv( 'ACTION_SCHEDULER_TESTS_CHILD_PROCESS=1' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv
+
+			try {
+				return parent::run( $result );
+			} finally {
+				putenv( 'ACTION_SCHEDULER_TESTS_CHILD_PROCESS' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv
+			}
 		}
 
 		$this->existing_timezone = date_default_timezone_get();

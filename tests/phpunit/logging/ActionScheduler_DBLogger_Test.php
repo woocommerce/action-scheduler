@@ -24,11 +24,10 @@ class ActionScheduler_DBLogger_Test extends ActionScheduler_UnitTestCase {
 	/**
 	 * Remove the data a child process commits before the isolated test runs.
 	 *
-	 * A test running in its own process bootstraps WordPress again, which reinstalls the database and
-	 * thereby resets the migration state held in options. Action Scheduler responds by scheduling a
-	 * migration action, and that happens before (and therefore outside of) the transaction the test
-	 * itself runs in, so the rollback does not undo it. Removing it here, in the child process, keeps
-	 * it from being inherited by the rest of the suite.
+	 * A test running in its own process bootstraps WordPress again, which can lead Action Scheduler to schedule a
+	 * migration action. That happens before (and therefore outside of) the transaction the test itself runs in, so the
+	 * rollback does not undo it. Removing it here, in the child process, keeps it from being inherited by the rest of
+	 * the suite.
 	 */
 	public function tear_down() {
 		parent::tear_down();

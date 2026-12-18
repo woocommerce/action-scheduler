@@ -19,6 +19,14 @@ if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 // PHPUnit polyfills as required by the core WP test framework.
 require_once __DIR__ . '/../vendor/yoast/phpunit-polyfills/phpunitpolyfills-autoload.php';
 
+// Tests using @runInSeparateProcess load this file again, in a child process. There, reuse the existing WordPress install
+// and do not log PHP errors: they would go to stderr, where PHPUnit treats any output as a failure. Large amounts (such as
+// deprecations from an older WordPress version under a newer PHP version) also cause a deadlock.
+if ( getenv( 'ACTION_SCHEDULER_TESTS_CHILD_PROCESS' ) ) {
+	putenv( 'WP_TESTS_SKIP_INSTALL=1' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv
+	ini_set( 'log_errors', '0' ); // phpcs:ignore WordPress.PHP.IniSet.log_errors_Disallowed
+}
+
 $wordpress_tests_dir = getenv( 'WP_TESTS_DIR' ) ? getenv( 'WP_TESTS_DIR' ) : sys_get_temp_dir() . '/wordpress-tests-lib';
 require_once $wordpress_tests_dir . '/includes/functions.php';
 

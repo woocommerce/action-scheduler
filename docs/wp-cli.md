@@ -54,6 +54,17 @@ These are the commands available to use with Action Scheduler:
     * `--exclude-groups` - Ignore actions from the specified group or groups (to specify multiple groups, supply a comma-separated list of slugs). This option is ignored if `--group` is also specified.
     * `--force` - By default, Action Scheduler limits the number of concurrent batches that can be run at once to ensure the server does not get overwhelmed. Using the `--force` flag overrides this behavior to force the WP CLI queue to run.
     * `--force-up-to` - Like `--force`, but only while fewer than the specified number of batches are in progress, e.g. `--force-up-to=20`. Useful when running the queue from the system scheduler, to exceed the usual concurrency limit while still capping it. It never lowers the normal limit set by the `action_scheduler_queue_runner_concurrent_batches` filter. Takes precedence over `--force`.
+    * `--poll-every-ms` - Keep running until stopped, checking for due actions at this interval (in milliseconds) and processing them each time some are found, e.g. `--poll-every-ms=1000`. All other options are passed on to each run. See below.
+
+    With `--poll-every-ms`, the command acts as a long-running worker, suited to running under a process manager such as systemd or Supervisor (in place of, or alongside, the other queue runners). The check for due actions is a single query made from the long-running process. When actions are due, and the concurrency limit allows another batch, a regular `action-scheduler run` is launched in a fresh process with the same options to process them. A fresh process for each run keeps memory use from building up, and a fatal error in one action ends only that run. A run is also launched at least once a minute regardless, so that routine queue maintenance (such as releasing claims left behind by a runner that died) still happens.
+
+    Stopping the worker (Ctrl+C, or SIGTERM sent to its process group, which is what systemd does by default and what Supervisor does with `stopasgroup=true`) also stops any run in progress, just as stopping a standalone run would. An action interrupted this way is marked as failed once it times out. A run processes due actions until none are left, so on a busy queue, `--batches` caps how long a single run lasts.
+
+    Runs have no time limit, just like a standalone `wp action-scheduler run`: PHP's command line defaults `max_execution_time` to 0, and the runner does not set one. An action that never returns (an infinite loop, say) therefore holds up the worker, and no other due actions are processed until that run's process is killed. Make sure the callbacks it runs cannot hang, for example by giving network requests a timeout.
+
+    ```sh
+    wp action-scheduler run --poll-every-ms=1000 --group=emails --batches=10
+    ```
     
 The `action-scheduler action` commands work with individual actions:
 

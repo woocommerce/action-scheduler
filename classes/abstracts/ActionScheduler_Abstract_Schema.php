@@ -13,6 +13,16 @@
 abstract class ActionScheduler_Abstract_Schema {
 
 	/**
+	 * The schemas bundled with Action Scheduler, whose tables are verified after an update.
+	 *
+	 * @var string[]
+	 */
+	private const VERIFIED_SCHEMA_CLASSES = array(
+		'ActionScheduler_StoreSchema',
+		'ActionScheduler_LoggerSchema',
+	);
+
+	/**
 	 * Increment this value in derived class to trigger a schema update.
 	 *
 	 * @var int
@@ -68,7 +78,18 @@ abstract class ActionScheduler_Abstract_Schema {
 				do_action( 'action_scheduler_before_schema_update', $table, $this->db_version );
 				$this->update_table( $table );
 			}
-			$this->mark_schema_update_complete();
+
+			/*
+			 * An upgrade that failed (for instance, an ALTER TABLE that timed out) is left to be retried once the lock
+			 * expires. New installs are not verified, as nothing limits how often they would be retried. Nor are
+			 * schemas other than our own: in those, lines such as constraints would always be reported as missing
+			 * columns by dbDelta(), and the update would never be marked complete.
+			 */
+			$verify = ! empty( $this->db_version ) && in_array( static::class, self::VERIFIED_SCHEMA_CLASSES, true );
+
+			if ( ! $verify || $this->tables_match_definitions() ) {
+				$this->mark_schema_update_complete();
+			}
 		}
 	}
 
@@ -164,6 +185,35 @@ abstract class ActionScheduler_Abstract_Schema {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Confirms that each table, and each column in its definition, now exists.
+	 *
+	 * Indexes and column types are not checked, as site operators may tune those deliberately.
+	 *
+	 * @return bool
+	 */
+	private function tables_match_definitions(): bool {
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		foreach ( $this->tables as $table ) {
+			$definition = $this->get_table_definition( $table );
+			if ( ! $definition ) {
+				continue;
+			}
+
+			// With $execute set to false, dbDelta() only reports the changes it would make.
+			foreach ( dbDelta( $definition, false ) as $pending_change ) {
+				if ( 0 === strpos( $pending_change, 'Created table' ) || 0 === strpos( $pending_change, 'Added column' ) ) {
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+					error_log( sprintf( 'Action Scheduler: the schema update for %1$s did not complete (%2$s).', $table, $pending_change ) );
+					return false;
+				}
+			}
+		}
+
+		return true;
 	}
 
 	/**

@@ -209,7 +209,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertEquals( $fetched_action_id, $action_id );
 		$this->assertEquals( $random, $fetched_action->get_hook() );
-		$this->assertEquals( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), '', 1 );
+		$this->assertEqualsWithDelta( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), 1 );
 
 		$store->release_claim( $claim );
 
@@ -225,7 +225,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertNotEquals( $fetched_action_id, $action_id );
 		$this->assertEquals( $random, $fetched_action->get_hook() );
-		$this->assertEquals( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), '', 1 );
+		$this->assertEqualsWithDelta( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), 1 );
 	}
 
 	public function test_next_instance_of_interval_action() {
@@ -255,7 +255,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertEquals( $fetched_action_id, $action_id );
 		$this->assertEquals( $random, $fetched_action->get_hook() );
-		$this->assertEquals( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), '', 1 );
+		$this->assertEqualsWithDelta( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), 1 );
 
 		$store->release_claim( $claim );
 
@@ -272,7 +272,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertNotEquals( $fetched_action_id, $action_id );
 		$this->assertEquals( $random, $fetched_action->get_hook() );
-		$this->assertEquals( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), '', 1 );
+		$this->assertEqualsWithDelta( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), 1 );
 		$this->assertEquals( 2, $fetched_action->get_priority(), 'The replacement action should inherit the same priority as the original action.' );
 		$store->release_claim( $claim );
 
@@ -289,7 +289,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertNotEquals( $fetched_action_id, $action_id );
 		$this->assertEquals( $random, $fetched_action->get_hook() );
-		$this->assertEquals( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), '', 1 );
+		$this->assertEqualsWithDelta( $date->getTimestamp(), $fetched_action->get_schedule()->get_date()->getTimestamp(), 1 );
 	}
 
 	/**

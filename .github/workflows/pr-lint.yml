@@ -1,9 +1,13 @@
 name: Lint PHP on PR
 on:
-  pull_request
+  pull_request:
+    # ready_for_review is not a default type: without it, nothing would run when a draft is marked ready.
+    types: [ opened, synchronize, reopened, ready_for_review ]
 jobs:
   lint:
     name: Lint changed PHP files
+    # Draft PRs are skipped; the checks run once the PR is marked ready for review.
+    if: ${{ ! github.event.pull_request.draft }}
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:

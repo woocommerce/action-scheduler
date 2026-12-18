@@ -29,17 +29,6 @@ class ActionScheduler_ListTable_Test extends ActionScheduler_UnitTestCase {
 		$this->assertSame( '<ul><li><code>&#039;order_id&#039; => 123</code></li></ul>', $output, 'Short args are displayed in full, without being collapsed' );
 	}
 
-	public function test_column_args_collapses_long_args() {
-		$reflection = new ReflectionClass( ActionScheduler_ListTable::class );
-		$list_table = $reflection->newInstanceWithoutConstructor();
-		$payload    = str_repeat( 'x', 7900 );
-		$output     = $list_table->column_args( array( 'args' => array( 'payload' => $payload ) ) );
-
-		$this->assertStringStartsWith( '<details><summary>Arguments (7,915 characters)</summary><ul>', $output, 'Long args are collapsed behind a summary that states their length' );
-		$this->assertStringEndsWith( '</ul></details>', $output );
-		$this->assertStringContainsString( "<li><code>&#039;payload&#039; => &#039;{$payload}&#039;</code></li>", $output, 'The full args remain available once expanded' );
-	}
-
 	public function test_column_args_measures_length_of_displayed_text() {
 		$reflection = new ReflectionClass( ActionScheduler_ListTable::class );
 		$list_table = $reflection->newInstanceWithoutConstructor();

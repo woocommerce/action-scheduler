@@ -348,7 +348,7 @@ class ActionScheduler_ListTable extends ActionScheduler_Abstract_ListTable {
 			'<details><summary>%1$s</summary>%2$s</details>',
 			esc_html(
 				sprintf(
-					/* translators: %s: number of characters. */
+					/* translators: %s: number of characters, which is always more than 500 (shorter args are not collapsed). */
 					_n( 'Arguments (%s character)', 'Arguments (%s characters)', $length, 'action-scheduler' ),
 					number_format_i18n( $length )
 				)

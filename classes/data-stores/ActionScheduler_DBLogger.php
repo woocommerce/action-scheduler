@@ -154,6 +154,7 @@ class ActionScheduler_DBLogger extends ActionScheduler_Logger {
 	 * overridden: subclasses keep the previous single-batch behavior.
 	 *
 	 * @since 3.9.3 the logs will be deleted in batches of 100.
+	 * @since 4.3.0 all batches are processed synchronously when running under WP-CLI.
 	 * @param int $action_id Action ID.
 	 */
 	public function clear_deleted_action_logs( $action_id ) {

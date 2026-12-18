@@ -19,7 +19,7 @@
 * Dev - Add the `action_scheduler_schema_tables_exist` filter for checking all tables in a schema together, with `as_supports( 'schema_tables_exist' )` feature detection and the existing queries as a fallback.
 * Dev - Run the WP-CLI tests against WP-CLI 3.0 (the latest stable release), up from 2.5.
 * Fix - Delete old claim records that no longer belong to any action during queue cleanup, so that they stop accumulating in the claims table.
-* Fix - Process deleted action log cleanup synchronously during WP-CLI runs while retaining batched deletes.
+* Fix - When an action is deleted via WP-CLI, delete all of its logs before the command finishes (still in batches), rather than leaving any beyond the first 4,000 to follow-up actions.
 * Fix - Make partial args matching (`partial_args_matching` set to `like` or `json`) find actions whose args are longer than 191 characters, and stop JSON matching from failing on MySQL when such actions exist.
 * Fix - Avoid PHP 8.6 deprecation notices when scheduling cron actions, and in a few other places, by using `instanceof` rather than `is_a()`.
 * Dev - Describe the `wp action-scheduler` command group accurately in WP-CLI help, rather than as "System info WP-CLI commands".

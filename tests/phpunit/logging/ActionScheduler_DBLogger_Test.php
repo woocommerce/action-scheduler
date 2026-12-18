@@ -260,7 +260,7 @@ class ActionScheduler_DBLogger_Test extends ActionScheduler_UnitTestCase {
 			 * @param int $batch_size    Batch size.
 			 */
 			public function clear_deleted_action_logs_single_batch( $action_id, $cutoff_log_id, $batch, $batch_size ) {
-				$this->calls++;
+				++$this->calls;
 				$this->args = array( $action_id, $cutoff_log_id, $batch, $batch_size );
 			}
 		};

@@ -458,8 +458,14 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 		$this->assertStringContainsString( 'Caught exception while enqueuing action "hook_20": Error saving action', $logged_errors );
 		$this->assertStringContainsString( "Unknown column 'priority' in ", $logged_errors );
 
-		// recreate the priority column.
-		$wpdb->query( "ALTER TABLE {$wpdb->actionscheduler_actions} ADD COLUMN priority tinyint(10) UNSIGNED NOT NULL DEFAULT 10" );
+		// recreate the priority column, and the index that lost it when the column was dropped. Otherwise, the mismatched
+		// index persists in the test database and causes a dbDelta() error each time the test suite is bootstrapped.
+		$wpdb->query(
+			"ALTER TABLE {$wpdb->actionscheduler_actions}
+				ADD COLUMN priority tinyint(10) UNSIGNED NOT NULL DEFAULT 10,
+				DROP KEY claim_id_status_priority_scheduled_date_gmt,
+				ADD KEY claim_id_status_priority_scheduled_date_gmt (claim_id, status, priority, scheduled_date_gmt)"
+		);
 		// restore error logging.
 		$wpdb->suppress_errors( false );
 		ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky

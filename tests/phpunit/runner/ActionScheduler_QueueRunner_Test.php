@@ -184,14 +184,18 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	public function test_next_instance_of_cron_action() {
-		// Create an action with daily Cron expression (i.e. midnight each day).
+		// Use a time of day that is always 11-12 hours away. With a fixed time, such as midnight, the test would fail if
+		// run during the matching minute: a cron schedule starting 'now' then treats the current minute as its first run.
+		$date = as_get_datetime_object( '+12 hours' );
+		$date->setTime( (int) $date->format( 'G' ), 0 );
+
+		// Create an action with a daily Cron expression.
 		$random    = md5( wp_rand() );
-		$action_id = ActionScheduler::factory()->cron( $random, array(), null, '0 0 * * *' );
+		$action_id = ActionScheduler::factory()->cron( $random, array(), null, $date->format( '0 G * * *' ) );
 		$store     = ActionScheduler::store();
 		$runner    = ActionScheduler_Mocker::get_queue_runner( $store );
 
-		// Make sure the 1st instance of the action is scheduled to occur tomorrow.
-		$date = as_get_datetime_object( 'tomorrow' );
+		// Make sure the 1st instance of the action is scheduled to occur at the expected time, and not before.
 		$date->modify( '-1 minute' );
 		$claim = $store->stake_claim( 10, $date );
 		$this->assertCount( 0, $claim->get_actions() );
@@ -213,7 +217,7 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 
 		$store->release_claim( $claim );
 
-		// Make sure the 2nd instance of the cron action is scheduled to occur tomorrow still.
+		// Make sure the 2nd instance of the cron action is still scheduled to occur at the expected time.
 		$runner->process_action( $action_id );
 
 		$claim   = $store->stake_claim( 10, $date );

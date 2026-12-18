@@ -1,0 +1,32 @@
+name: Check hook reference
+on:
+  pull_request:
+    # ready_for_review is not a default type: without it, nothing would run when a draft is marked ready.
+    types: [ opened, synchronize, reopened, ready_for_review ]
+  # Two pull requests that each pass can still leave the page out of date once both are merged.
+  push:
+    branches: [ trunk ]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check docs/hooks.md is up to date
+    # Draft PRs are skipped; the check runs once the PR is marked ready for review.
+    if: ${{ ! github.event.pull_request.draft }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@0f7f1d08e3e32076e51cae65eb0b0c871405b16e # v2.34.1
+        with:
+          php-version: '8.3'
+          tools: none
+          coverage: none
+
+      - name: Compare docs/hooks.md with the source code
+        run: php .github/scripts/generate-hook-docs.php --check

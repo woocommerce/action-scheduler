@@ -28,6 +28,7 @@
 	</rule>
 
 	<rule ref="WordPress.Files.FileName.InvalidClassFileName">
+		<exclude-pattern>.github/scripts/*</exclude-pattern>
 		<exclude-pattern>classes/*</exclude-pattern>
 		<exclude-pattern>deprecated/*</exclude-pattern>
 		<exclude-pattern>lib/*</exclude-pattern>

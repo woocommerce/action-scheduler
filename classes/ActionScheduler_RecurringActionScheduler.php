@@ -76,12 +76,14 @@ class ActionScheduler_RecurringActionScheduler {
 		 *
 		 * Example usage:
 		 *
-		 * add_action('action_scheduler_ensure_recurring_actions', function() {
+		 * ```php
+		 * add_action( 'action_scheduler_ensure_recurring_actions', function() {
 		 *     // Check if the recurring action is scheduled, and reschedule if missing.
-		 *     if ( ! as_has_scheduled_action('my_recurring_action') ) {
+		 *     if ( ! as_has_scheduled_action( 'my_recurring_action' ) ) {
 		 *         as_schedule_recurring_action( time(), HOUR_IN_SECONDS, 'my_recurring_action' );
 		 *     }
-		 * });
+		 * } );
+		 * ```
 		 *
 		 * @since 3.9.3
 		 */

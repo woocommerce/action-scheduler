@@ -28,17 +28,19 @@ WP_TESTS_DIR=/path/to/wordpress-tests-lib ./vendor/bin/phpunit tests -c tests/ph
 - `composer run lint` → run phpcs against PHP files with unstaged changes.
 - `composer run lint-staged` →  run phpcs against PHP files with staged changes.
 - `composer run lint-branch` → run phpcs against PHP files changed on the current branch compared to its base branch (defaults to `origin/trunk`; pass an alternative base as an argument).
+- `composer run docs:hooks` → regenerates ./docs/hooks.md from the hook calls and docblocks in the source code. Run it, and commit the result, after adding, removing or documenting a hook. `composer run docs:hooks -- --check` only reports whether the page is up to date.
 - `npm run build` → builds the plugin (output is a plugin zip file). Note that this reinstalls dependencies without dev packages (`composer install --no-dev` followed by `npm install --only=prod`), so PHPUnit, phpcs and phpcs-changed (which the three `lint*` scripts wrap) will be missing afterwards: run `composer install` again before testing or linting.
 
 Additionally, in terms of GitHub actions, the following are supported:
 
 - `pr-lint` (./.github/workflows/pr-lint.yml) → lints the changed code.
 - `pr-unit-tests` (./.github/workflows/pr-unit-tests.yml) → runs the full test matrix (runs the test suite using a range of different PHP and WordPress versions).
+- `hook-docs` (./.github/workflows/hook-docs.yml) → fails if ./docs/hooks.md is out of date. Also runs on `trunk`, since two pull requests that each pass can still leave the page out of date once both are merged.
 - `pr-plugin-check` (./.github/workflows/pr-plugin-check.yml) → runs WordPress.org's Plugin Check (pinned via `PLUGIN_CHECK_VERSION`) in strict mode, so warnings fail it too. It checks the `git archive` output rather than the checkout, so files marked `export-ignore` in ./.gitattributes are skipped, while ./lib/ and ./deprecated/ (excluded from phpcs) are checked. Codes that fire by design are ignored for the whole plugin in the workflow's `List ignored codes` step, one comment each; a single acceptable occurrence gets an inline `// phpcs:ignore <code> -- <reason>` instead, so the code stays enforced elsewhere.
 - `pr-test-build` (./.github/workflows/pr-test-build.yml) → builds the plugin zip with `npm run build` and posts a "Test the build" comment on the pull request with WordPress Playground links (pull requests from forks get it in the run summary instead). The links install the build together with the sample data in ./.github/playground/, which never ships; see ./.github/playground/README.md for how the links work.
 - `release` (./.github/workflows/release.yml) → prepares and builds a new release. Manually dispatched, and run in two steps (`release prep`, then `release`), each of which should first be run as a dry-run. WooRelease handles the version bump only; the changelog is managed by the workflow itself. See ./RELEASING.md for the full runbook.
 
-Linting checks, Plugin Check and test suite runs under the test matrix are always performed within GitHub before a pull request is accepted and merged. Those three skip draft pull requests (their jobs report as skipped) and run once the pull request is marked ready for review, so any `pull_request` trigger that narrows `types` must keep `ready_for_review` in the list. `pr-test-build` still runs on drafts. Pull requests target `trunk`.
+Linting checks, Plugin Check, the hook reference check and test suite runs under the test matrix are always performed within GitHub before a pull request is accepted and merged. Those four skip draft pull requests (their jobs report as skipped) and run once the pull request is marked ready for review, so any `pull_request` trigger that narrows `types` must keep `ready_for_review` in the list. `pr-test-build` still runs on drafts. Pull requests target `trunk`.
 
 Linting rules live in ./phpcs.xml (the `WooCommerce-Core` ruleset). Note that ./docs/, ./lib/ and ./deprecated/ are excluded from linting, as are ./node_modules/ and ./vendor/, so a clean phpcs run does not imply those paths were checked.
 
@@ -97,10 +99,11 @@ Worth internalizing before changing anything in the runner or store, as the piec
 
 ### Documentation structure
 
-./docs/ holds the user-facing documentation and is deployed as a GitHub Pages site, which accounts for the assets, layouts and config files sitting alongside the Markdown. Most page names describe themselves (admin.md, api.md, faq.md, perf.md, wp-cli.md). Three are worth calling out:
+./docs/ holds the user-facing documentation and is deployed as a GitHub Pages site, which accounts for the assets, layouts and config files sitting alongside the Markdown. Most page names describe themselves (admin.md, api.md, faq.md, perf.md, wp-cli.md). Four are worth calling out:
 
 - index.md → the landing page, rather than a table of contents.
 - usage.md → covers the recommended strategy for *loading* the library, plus API examples. Distinct from api.md, which is the reference for ./functions.php.
+- hooks.md → the hook reference. Generated by ./.github/scripts/generate-hook-docs.php, so never edit it by hand: edit the docblock above the `do_action()` or `apply_filters()` call instead (Markdown is supported), then run `composer run docs:hooks`. Hooks in a new source file land in the `Other` section until the file is added to the script's `SECTIONS`.
 - version3-0.md → historic guidance for the 2.x-3.0 update. Effectively frozen; new material does not belong here.
 
 Fit new documentation into the existing pages where it belongs, but creating a new Markdown file (and therefore a new page) is fine when nothing fits.

@@ -7,6 +7,8 @@ Action Scheduler provides a range of functions for scheduling hooks to run at so
 
 To understand the scheduling functions, it can help to think of them as extensions to WordPress' `do_action()` function that add the ability to delay and repeat when the hook will be triggered.
 
+For the action and filter hooks that Action Scheduler itself fires, see the [Hook Reference](/hooks/).
+
 ## WP-Cron APIs vs. Action Scheduler APIs
 
 The Action Scheduler API functions are designed to mirror the WordPress [WP-Cron API functions](http://codex.wordpress.org/Category:WP-Cron_Functions).

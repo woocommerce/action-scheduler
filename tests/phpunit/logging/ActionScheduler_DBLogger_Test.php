@@ -214,6 +214,72 @@ class ActionScheduler_DBLogger_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * When a subclass overrides clear_deleted_action_logs_single_batch()
+	 * without returning anything, WP-CLI cleanup must keep the previous
+	 * single-batch behavior: the override is called exactly once with the
+	 * original single-batch arguments, and the synchronous loop (which relies
+	 * on the default implementation returning the deleted row count) is not
+	 * used.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_clear_deleted_action_logs_uses_single_batch_for_overrides_in_wp_cli() {
+		if ( ! defined( 'WP_CLI' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulates a WP-CLI request, confined to this process.
+			define( 'WP_CLI', true );
+		}
+
+		$this->assertTrue( WP_CLI, 'The test must run in a WP-CLI context.' );
+
+		$this->insert_orphan_logs( self::ORPHAN_ACTION_ID, 4500 );
+
+		$logger = new class() extends ActionScheduler_DBLogger {
+			/**
+			 * Number of times the override has been called.
+			 *
+			 * @var int
+			 */
+			public $calls = 0;
+
+			/**
+			 * Arguments of the most recent call.
+			 *
+			 * @var array
+			 */
+			public $args = array();
+
+			/**
+			 * Override the single-batch cleanup without returning anything, as
+			 * existing custom logger implementations may: the method historically
+			 * returned void.
+			 *
+			 * @param int $action_id     Action ID.
+			 * @param int $cutoff_log_id Cutoff log ID.
+			 * @param int $batch         Batch index.
+			 * @param int $batch_size    Batch size.
+			 */
+			public function clear_deleted_action_logs_single_batch( $action_id, $cutoff_log_id, $batch, $batch_size ) {
+				$this->calls++;
+				$this->args = array( $action_id, $cutoff_log_id, $batch, $batch_size );
+			}
+		};
+
+		$logger->clear_deleted_action_logs( self::ORPHAN_ACTION_ID );
+
+		$this->assertSame(
+			1,
+			$logger->calls,
+			'The overridden method must be called exactly once: the synchronous loop may only run against the default implementation.'
+		);
+		$this->assertSame(
+			array( self::ORPHAN_ACTION_ID, -1, 1, 4000 ),
+			$logger->args,
+			'The override must receive the original single-batch arguments.'
+		);
+	}
+
+	/**
 	 * Outside of WP-CLI, a single batch is deleted per call: any remainder is
 	 * handed to a follow-up action, so that user requests never run a long
 	 * DELETE query.

@@ -71,9 +71,9 @@ class ActionScheduler_UnitTestCase extends WP_UnitTestCase {
 		}
 
 		/*
-		 * Tests annotated with @runInSeparateProcess are executed in a child process by PHPUnit's own
-		 * implementation of run(), which the timezone repetition below would otherwise bypass. Defer to it:
-		 * the timezone repetition then happens inside that child process.
+		 * Tests annotated with @runInSeparateProcess are delegated to PHPUnit's own implementation of
+		 * run(), which executes them in a child process. The timezone repetition below is skipped for
+		 * these tests: they run exactly once, without it.
 		 */
 		$annotations = $this->getAnnotations();
 

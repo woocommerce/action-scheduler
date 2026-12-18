@@ -147,13 +147,22 @@ class ActionScheduler_DBLogger extends ActionScheduler_Logger {
 	 * by the action-deletion hook fired in user requests. In a WP-CLI context
 	 * (typically `wp action-scheduler clean`), the remaining batches are
 	 * processed synchronously instead, so that the logs are gone by the time the
-	 * command returns and no cleanup actions are left in the queue.
+	 * command returns and no cleanup actions are left in the queue. The
+	 * synchronous loop relies on the default implementation of
+	 * {@see self::clear_deleted_action_logs_single_batch()} returning the number
+	 * of rows it deleted, so it is only used when that method has not been
+	 * overridden: subclasses keep the previous single-batch behavior.
 	 *
 	 * @since 3.9.3 the logs will be deleted in batches of 100.
 	 * @param int $action_id Action ID.
 	 */
 	public function clear_deleted_action_logs( $action_id ) {
-		if ( ! ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+		$method = new ReflectionMethod( $this, 'clear_deleted_action_logs_single_batch' );
+
+		if ( ! ( defined( 'WP_CLI' ) && WP_CLI ) || __CLASS__ !== $method->getDeclaringClass()->getName() ) {
+			// Existing single-batch behavior: the synchronous loop below relies on the default
+			// implementation returning the number of deleted rows, which existing overrides
+			// are not required to do.
 			$this->clear_deleted_action_logs_single_batch( $action_id, -1, 1, self::LOG_CLEANUP_BATCH_SIZE );
 			return;
 		}
@@ -186,8 +195,8 @@ class ActionScheduler_DBLogger extends ActionScheduler_Logger {
 	 * @param int  $batch          The batch index is used solely for troubleshooting. Reviewing action arguments provides a clear understanding of progressive deletion.
 	 * @param int  $batch_size     Batch size.
 	 *
-	 * @return int The number of deleted log rows. Implementations that return nothing are treated as having
-	 *             processed the final batch by synchronous callers.
+	 * @return int The number of deleted log rows. The default implementation returns the count relied on by the
+	 *             synchronous WP-CLI cleanup loop; existing custom overrides are not required to return a value.
 	 */
 	public function clear_deleted_action_logs_single_batch( $action_id, $cutoff_log_id, $batch, $batch_size ) {
 		global $wpdb;

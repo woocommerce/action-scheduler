@@ -235,8 +235,8 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 		$utc_now = new ActionScheduler_DateTime( 'now', new DateTimeZone( 'UTC' ) );
 		$as_now  = as_get_datetime_object();
 
-		// Don't want to use 'U' as timestamps will always be in UTC.
-		$this->assertEquals( $utc_now->format( 'Y-m-d H:i:s' ), $as_now->format( 'Y-m-d H:i:s' ) );
+		// Don't want to use 'U' as timestamps will always be in UTC. Allow for the clock ticking over.
+		$this->assertEqualsWithDelta( strtotime( $utc_now->format( 'Y-m-d H:i:s' ) ), strtotime( $as_now->format( 'Y-m-d H:i:s' ) ), 1 );
 	}
 
 	public function test_as_get_datetime_object_relative() {
@@ -276,8 +276,8 @@ class Procedural_API_Test extends ActionScheduler_UnitTestCase {
 		$au_now = new ActionScheduler_DateTime( 'now' );
 		$as_now = as_get_datetime_object();
 
-		// Make sure they're for the same time.
-		$this->assertEquals( $au_now->getTimestamp(), $as_now->getTimestamp() );
+		// Make sure they're for the same time (allowing for the clock ticking over).
+		$this->assertEqualsWithDelta( $au_now->getTimestamp(), $as_now->getTimestamp(), 1 );
 
 		// But not in the same timezone, as $as_now should be using UTC.
 		$this->assertNotEquals( $au_now->format( 'Y-m-d H:i:s' ), $as_now->format( 'Y-m-d H:i:s' ) );

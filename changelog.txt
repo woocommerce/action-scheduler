@@ -40,6 +40,7 @@
 * Fix - Make `--free-memory-on` in `wp action-scheduler run` count actions across all batches, instead of restarting with each batch (memory was never freed when the batch size was smaller than the `--free-memory-on` value).
 * Dev - Add the `action_scheduler_runner_item_processed` hook, fired by the WP-CLI queue runner and the migration runner. Memory freeing during WP-CLI runs now listens to it instead of `action_scheduler/progress_tick`, so removing `ActionScheduler_DataController::maybe_free_memory` from `action_scheduler/progress_tick` no longer disables it.
 * Update - Raise the minimum required versions to WordPress 7.0 and PHP 7.4, per our L-2 version policy.
+* Dev - Add a hook reference to the documentation, generated from the source code, and a check that keeps it up to date.
 
 = 4.2.0 - 2026-09-16 =
 * Fix - Enforce unique action inserts atomically and release stale uniqueness keys during scheduled cleanup.

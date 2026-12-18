@@ -47,6 +47,9 @@
     ],
     "lint-branch": [
       "sh -c 'base=\"${1:-origin/trunk}\"; mergeBase=$(git merge-base HEAD \"$base\") || exit 1; changed=$(git diff \"$mergeBase\" --relative --name-only --diff-filter=d -- \"*.php\"); if [ -z \"$changed\" ]; then echo \"No changed PHP files detected.\"; exit 0; fi; phpcs-changed -s --git --git-base \"$base\" $changed' lint-branch"
+    ],
+    "docs:hooks": [
+      "@php .github/scripts/generate-hook-docs.php"
     ]
   },
   "extra": {
@@ -56,7 +59,8 @@
       "phpcbf": "Fix coding standards warnings/errors automatically with PHP Code Beautifier",
       "lint": "Run phpcs against PHP files with unstaged changes",
       "lint-staged": "Run phpcs against PHP files with staged changes",
-      "lint-branch": "Run phpcs against PHP files changed on the current branch compared to its base branch"
+      "lint-branch": "Run phpcs against PHP files changed on the current branch compared to its base branch",
+      "docs:hooks": "Regenerate the hook reference (docs/hooks.md) from the source code"
     }
   }
 }

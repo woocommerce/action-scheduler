@@ -46,7 +46,7 @@ if ( ! function_exists( 'action_scheduler_register_4_dot_2_dot_0' ) && function_
 
 	add_action( 'plugins_loaded', 'action_scheduler_register_4_dot_2_dot_0', 0, 0 ); // WRCS: DEFINED_VERSION.
 
-	// phpcs:disable Generic.Functions.OpeningFunctionBraceKernighanRitchie.ContentAfterBrace
+	// phpcs:disable Squiz.Functions.MultiLineFunctionDeclaration.ContentAfterBrace
 	/**
 	 * Registers this version of Action Scheduler.
 	 */
@@ -55,7 +55,7 @@ if ( ! function_exists( 'action_scheduler_register_4_dot_2_dot_0' ) && function_
 		$versions->register( '4.2.0', 'action_scheduler_initialize_4_dot_2_dot_0' ); // WRCS: DEFINED_VERSION.
 	}
 
-	// phpcs:disable Generic.Functions.OpeningFunctionBraceKernighanRitchie.ContentAfterBrace
+	// phpcs:disable Squiz.Functions.MultiLineFunctionDeclaration.ContentAfterBrace
 	/**
 	 * Initializes this version of Action Scheduler.
 	 */

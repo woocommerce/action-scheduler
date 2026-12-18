@@ -70,6 +70,24 @@ class ActionScheduler_UnitTestCase extends WP_UnitTestCase {
 			$result = $this->createResult();
 		}
 
+		/*
+		 * Tests annotated with @runInSeparateProcess are delegated to PHPUnit's own implementation of
+		 * run(), which executes them in a child process. The timezone repetition below is skipped for
+		 * these tests: they run exactly once, without it.
+		 */
+		$annotations = $this->getAnnotations();
+
+		if ( ! empty( $annotations['method']['runInSeparateProcess'] ) ) {
+			// Inherited by the child process: see tests/bootstrap.php.
+			putenv( 'ACTION_SCHEDULER_TESTS_CHILD_PROCESS=1' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv
+
+			try {
+				return parent::run( $result );
+			} finally {
+				putenv( 'ACTION_SCHEDULER_TESTS_CHILD_PROCESS' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv
+			}
+		}
+
 		$this->existing_timezone = date_default_timezone_get();
 
 		if ( 'UTC' !== $this->existing_timezone ) {

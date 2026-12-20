@@ -278,11 +278,15 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	 * @param int                    $action_id Action ID.
 	 */
 	protected function schedule_next_instance( ActionScheduler_Action $action, $action_id ) {
+		try {
+			$status = $this->store->get_status( $action_id );
+		} catch ( InvalidArgumentException $e ) {
+			// Another process may have deleted the action while it was running. Do not recreate it.
+			return;
+		}
+
 		// If a recurring action has been consistently failing, we may wish to stop rescheduling it.
-		if (
-			ActionScheduler_Store::STATUS_FAILED === $this->store->get_status( $action_id )
-			&& $this->recurring_action_is_consistently_failing( $action, $action_id )
-		) {
+		if ( ActionScheduler_Store::STATUS_FAILED === $status && $this->recurring_action_is_consistently_failing( $action, $action_id ) ) {
 			ActionScheduler_Logger::instance()->log(
 				$action_id,
 				__( 'This action appears to be consistently failing. A new instance will not be scheduled.', 'action-scheduler' )

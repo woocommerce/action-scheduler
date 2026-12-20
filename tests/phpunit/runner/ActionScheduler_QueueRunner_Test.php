@@ -452,6 +452,57 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * A recurring action may be deleted while its callback runs.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/970
+	 * @dataProvider provide_recurring_action_callback_outcomes
+	 *
+	 * @param bool $callback_fails Whether the action callback throws.
+	 */
+	public function test_recurring_action_deleted_while_running_does_not_cause_a_fatal_error( $callback_fails ) {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_970_' . md5( wp_rand() );
+		$schedule  = new ActionScheduler_IntervalSchedule( as_get_datetime_object( '1 minute ago' ), HOUR_IN_SECONDS );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) );
+
+		// Delete the action while it runs, as another process might.
+		$callback = function () use ( $store, $action_id, $callback_fails ) {
+			$store->delete_action( $action_id );
+
+			if ( $callback_fails ) {
+				throw new Exception( 'Simulated failure of the action callback.' );
+			}
+		};
+
+		$error_capture    = tmpfile();
+		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		add_action( $hook, $callback );
+
+		try {
+			ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+		} finally {
+			remove_action( $hook, $callback );
+			ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+			fclose( $error_capture ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		}
+
+		$this->assertSame( 1, did_action( $hook ) );
+		$this->assertFalse( as_has_scheduled_action( $hook ), 'The deleted action should not be rescheduled.' );
+	}
+
+	/**
+	 * Data provider for test_recurring_action_deleted_while_running_does_not_cause_a_fatal_error().
+	 *
+	 * @return array<string, array{bool}>
+	 */
+	public function provide_recurring_action_callback_outcomes() {
+		return array(
+			'callback fails'    => array( true ),
+			'callback succeeds' => array( false ),
+		);
+	}
+
+	/**
 	 * If a recurring action continually fails, it will not be re-scheduled. However, a hook makes it possible to
 	 * exempt specific actions from this behavior (without impacting other unrelated recurring actions).
 	 *

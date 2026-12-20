@@ -109,7 +109,20 @@ class Runner {
 	 * @return int Size of batch processed.
 	 */
 	public function run( $batch_size = 10 ) {
-		$batch      = $this->batch_fetcher->fetch( $batch_size );
+		if ( $this->action_migrator instanceof DryRun_ActionMigrator ) {
+			// Dry runs leave the source intact. Page by a unique key across all statuses.
+			$batch = $this->source_store->query_actions(
+				array(
+					'per_page' => $batch_size > 0 ? $batch_size : PHP_INT_MAX, // An unlimited query would ignore the offset.
+					'offset'   => $this->total_processed_actions,
+					'orderby'  => 'action_id',
+					'order'    => 'ASC',
+				)
+			);
+		} else {
+			$batch = $this->batch_fetcher->fetch( $batch_size );
+		}
+
 		$batch_size = count( $batch );
 
 		if ( ! $batch_size ) {

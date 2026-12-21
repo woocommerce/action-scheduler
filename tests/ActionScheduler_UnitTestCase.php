@@ -50,6 +50,26 @@ class ActionScheduler_UnitTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Runs a callback, returning what it wrote to the error log.
+	 *
+	 * @param callable $callback Callback.
+	 *
+	 * @return string
+	 */
+	protected function capture_error_log( callable $callback ): string {
+		$capture  = tmpfile();
+		$original = ini_set( 'error_log', stream_get_meta_data( $capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+
+		try {
+			$callback();
+		} finally {
+			ini_set( 'error_log', $original ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+
+		return (string) stream_get_contents( $capture );
+	}
+
+	/**
 	 * Counts the number of test cases executed by run(TestResult result).
 	 *
 	 * @return int

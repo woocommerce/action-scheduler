@@ -165,7 +165,15 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 					}
 				}
 
-				$this->store->mark_complete( $action_id );
+				try {
+					$this->store->mark_complete( $action_id );
+				} catch ( Exception $mark_complete_exception ) {
+					// The callback succeeded, so an action deleted while it ran (often by the callback itself) has not
+					// failed: there is simply nothing left to mark as complete.
+					if ( ! $this->action_was_deleted( $action_id ) ) {
+						throw $mark_complete_exception;
+					}
+				}
 			} catch ( Throwable $e ) {
 				// Throwable is defined when executing under PHP 7.0 and up. We convert it to an exception, for
 				// compatibility with ActionScheduler_Logger.
@@ -205,6 +213,27 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		} while ( $failure && ++$attempts_to_populate < 2 );
 
 		return $action instanceof ActionScheduler_NullAction ? null : $action;
+	}
+
+	/**
+	 * Determines whether an action no longer exists in the store, for instance because it was deleted while it ran.
+	 *
+	 * Only a store reporting the action as unknown counts: any other outcome, including an unexpected error, is treated
+	 * as the action still existing.
+	 *
+	 * @param int $action_id Action ID.
+	 * @return bool
+	 */
+	private function action_was_deleted( $action_id ) {
+		try {
+			$this->store->get_status( $action_id );
+		} catch ( InvalidArgumentException $e ) {
+			return true;
+		} catch ( Throwable $e ) {
+			return false;
+		}
+
+		return false;
 	}
 
 	/**
@@ -278,11 +307,28 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	 * @param int                    $action_id Action ID.
 	 */
 	protected function schedule_next_instance( ActionScheduler_Action $action, $action_id ) {
+		try {
+			$status = $this->store->get_status( $action_id );
+		} catch ( InvalidArgumentException $e ) {
+			/*
+			 * The store could not find the action, most likely because it was deleted while running, so a new
+			 * instance is not scheduled. This only applies to stores that throw for a missing action: one that
+			 * returns null instead (such as the hybrid store used during migration) still reaches repeat() below.
+			 */
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log(
+				sprintf(
+					'Did not schedule the next instance of action %1$d, as its status could not be determined: %2$s',
+					$action_id,
+					$e->getMessage()
+				)
+			);
+
+			return;
+		}
+
 		// If a recurring action has been consistently failing, we may wish to stop rescheduling it.
-		if (
-			ActionScheduler_Store::STATUS_FAILED === $this->store->get_status( $action_id )
-			&& $this->recurring_action_is_consistently_failing( $action, $action_id )
-		) {
+		if ( ActionScheduler_Store::STATUS_FAILED === $status && $this->recurring_action_is_consistently_failing( $action, $action_id ) ) {
 			ActionScheduler_Logger::instance()->log(
 				$action_id,
 				__( 'This action appears to be consistently failing. A new instance will not be scheduled.', 'action-scheduler' )

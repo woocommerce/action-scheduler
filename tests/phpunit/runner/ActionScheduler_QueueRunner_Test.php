@@ -452,6 +452,155 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * A recurring action may be deleted while its callback runs.
+	 *
+	 * @see https://github.com/woocommerce/action-scheduler/issues/970
+	 * @dataProvider provide_recurring_action_callback_outcomes
+	 *
+	 * @param bool $callback_fails Whether the action callback throws.
+	 */
+	public function test_recurring_action_deleted_while_running_does_not_cause_a_fatal_error( $callback_fails ) {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_970_' . md5( wp_rand() );
+		$schedule  = new ActionScheduler_IntervalSchedule( as_get_datetime_object( '1 minute ago' ), HOUR_IN_SECONDS );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) );
+
+		// Delete the action while it runs, as another process might.
+		$callback = function () use ( $store, $action_id, $callback_fails ) {
+			$store->delete_action( $action_id );
+
+			if ( $callback_fails ) {
+				throw new Exception( 'Simulated failure of the action callback.' );
+			}
+		};
+
+		add_action( $hook, $callback );
+
+		$error_log = $this->capture_error_log(
+			function () use ( $store, $action_id ) {
+				ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+			}
+		);
+
+		$this->assertSame( 1, did_action( $hook ) );
+		$this->assertFalse( as_has_scheduled_action( $hook ), 'The deleted action should not be rescheduled.' );
+		$this->assertStringContainsString( "Did not schedule the next instance of action {$action_id}", $error_log, 'Skipping the next instance should be logged.' );
+	}
+
+	/**
+	 * Data provider for test_recurring_action_deleted_while_running_does_not_cause_a_fatal_error().
+	 *
+	 * @return array<string, array{bool}>
+	 */
+	public function provide_recurring_action_callback_outcomes() {
+		return array(
+			'callback fails'    => array( true ),
+			'callback succeeds' => array( false ),
+		);
+	}
+
+	/**
+	 * An action whose callback succeeds but deletes the action (or whose action another process deletes while it
+	 * runs) has not failed, so it is not reported as a failure.
+	 *
+	 * @dataProvider provide_schedules_for_deleted_while_running
+	 *
+	 * @param ActionScheduler_Schedule $schedule Schedule of the action.
+	 *
+	 * @return void
+	 */
+	public function test_action_deleted_while_running_is_not_reported_as_failed( $schedule ) {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_deleted_while_running_' . md5( wp_rand() );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) );
+
+		$callback = function () use ( $store, $action_id ) {
+			$store->delete_action( $action_id );
+		};
+
+		$failed_executions   = 0;
+		$on_failed_execution = function () use ( &$failed_executions ) {
+			++$failed_executions;
+		};
+
+		add_action( $hook, $callback );
+		add_action( 'action_scheduler_failed_execution', $on_failed_execution );
+
+		try {
+			$error_log = $this->capture_error_log(
+				function () use ( $store, $action_id ) {
+					ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+				}
+			);
+		} finally {
+			remove_action( $hook, $callback );
+			remove_action( 'action_scheduler_failed_execution', $on_failed_execution );
+		}
+
+		$this->assertSame( 1, did_action( $hook ), 'The callback ran.' );
+		$this->assertSame( 0, $failed_executions, 'The action_scheduler_failed_execution hook does not fire.' );
+		$this->assertStringNotContainsString( "Caught exception while marking action {$action_id} as failed", $error_log );
+		$this->assertFalse( as_has_scheduled_action( $hook ), 'The deleted action is not rescheduled.' );
+	}
+
+	/**
+	 * Data provider for test_action_deleted_while_running_is_not_reported_as_failed().
+	 *
+	 * @return array<string, array{ActionScheduler_Schedule}>
+	 */
+	public function provide_schedules_for_deleted_while_running() {
+		return array(
+			'single action'    => array( new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 minute ago' ) ) ),
+			'recurring action' => array( new ActionScheduler_IntervalSchedule( as_get_datetime_object( '1 minute ago' ), HOUR_IN_SECONDS ) ),
+		);
+	}
+
+	/**
+	 * If an action that still exists cannot be marked as complete, that is still treated as a failure.
+	 *
+	 * @return void
+	 */
+	public function test_action_that_cannot_be_marked_as_complete_is_reported_as_failed() {
+		$store     = new ActionScheduler_DBStore();
+		$hook      = 'as_test_cannot_mark_complete_' . md5( wp_rand() );
+		$action_id = $store->save_action( new ActionScheduler_Action( $hook, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 minute ago' ) ) ) );
+
+		$callback = function () {};
+
+		// Make the query that marks the action as complete update no rows, while leaving the action in place.
+		$update_no_rows = function ( $sql ) use ( $action_id ) {
+			global $wpdb;
+
+			if ( 0 !== strpos( $sql, "UPDATE `{$wpdb->actionscheduler_actions}` SET `status` = 'complete'" ) ) {
+				return $sql;
+			}
+
+			return str_replace( "WHERE `action_id` = {$action_id}", 'WHERE `action_id` = 0', $sql );
+		};
+
+		$execution_error     = null;
+		$on_failed_execution = function ( $failed_action_id, $e ) use ( &$execution_error ) {
+			$execution_error = $e;
+		};
+
+		add_action( $hook, $callback );
+		add_filter( 'query', $update_no_rows );
+		add_action( 'action_scheduler_failed_execution', $on_failed_execution, 10, 2 );
+
+		try {
+			ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+		} finally {
+			remove_action( $hook, $callback );
+			remove_filter( 'query', $update_no_rows );
+			remove_action( 'action_scheduler_failed_execution', $on_failed_execution, 10 );
+		}
+
+		$this->assertInstanceOf( Exception::class, $execution_error, 'The action_scheduler_failed_execution hook fires.' );
+		$this->assertStringContainsString( "Unidentified action {$action_id}", $execution_error->getMessage() );
+		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, $store->get_status( $action_id ) );
+	}
+
+	/**
 	 * If a recurring action continually fails, it will not be re-scheduled. However, a hook makes it possible to
 	 * exempt specific actions from this behavior (without impacting other unrelated recurring actions).
 	 *

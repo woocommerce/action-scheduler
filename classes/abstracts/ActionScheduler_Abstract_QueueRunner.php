@@ -281,7 +281,20 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		try {
 			$status = $this->store->get_status( $action_id );
 		} catch ( InvalidArgumentException $e ) {
-			// Another process may have deleted the action while it was running. Do not recreate it.
+			/*
+			 * The store could not find the action, most likely because it was deleted while running, so a new
+			 * instance is not scheduled. This only applies to stores that throw for a missing action: one that
+			 * returns null instead (such as the hybrid store used during migration) still reaches repeat() below.
+			 */
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log(
+				sprintf(
+					'Did not schedule the next instance of action %1$d, as its status could not be determined: %2$s',
+					$action_id,
+					$e->getMessage()
+				)
+			);
+
 			return;
 		}
 

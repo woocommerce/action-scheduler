@@ -1996,26 +1996,6 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 	}
 
 	/**
-	 * Runs a callback, returning what it wrote to the error log.
-	 *
-	 * @param callable $callback Callback.
-	 *
-	 * @return string
-	 */
-	private function capture_error_log( callable $callback ): string {
-		$capture  = tmpfile();
-		$original = ini_set( 'error_log', stream_get_meta_data( $capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
-
-		try {
-			$callback();
-		} finally {
-			ini_set( 'error_log', $original ); // phpcs:ignore WordPress.PHP.IniSet.Risky
-		}
-
-		return (string) stream_get_contents( $capture );
-	}
-
-	/**
 	 * Removes the store schema's update lock, if held.
 	 */
 	private function release_schema_update_lock() {

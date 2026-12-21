@@ -474,20 +474,17 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 			}
 		};
 
-		$error_capture    = tmpfile();
-		$actual_error_log = ini_set( 'error_log', stream_get_meta_data( $error_capture )['uri'] ); // phpcs:ignore WordPress.PHP.IniSet.Risky
 		add_action( $hook, $callback );
 
-		try {
-			ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
-		} finally {
-			remove_action( $hook, $callback );
-			ini_set( 'error_log', $actual_error_log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
-			fclose( $error_capture ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-		}
+		$error_log = $this->capture_error_log(
+			function () use ( $store, $action_id ) {
+				ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+			}
+		);
 
 		$this->assertSame( 1, did_action( $hook ) );
 		$this->assertFalse( as_has_scheduled_action( $hook ), 'The deleted action should not be rescheduled.' );
+		$this->assertStringContainsString( "Did not schedule the next instance of action {$action_id}", $error_log, 'Skipping the next instance should be logged.' );
 	}
 
 	/**

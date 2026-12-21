@@ -199,7 +199,13 @@ class Settings {
 	 * Action Scheduler these are rare, diagnostic messages, such as an action being found to be corrupt.
 	 */
 	public function remove_logger_callbacks() {
-		$mode   = $this->get( 'logging' );
+		$mode = $this->get( 'logging' );
+
+		// Also reached after switch_to_blog() (via migration_batch_complete), so check the current site's settings.
+		if ( ! $this->overrides_active() || self::LOGGING_ALL === $mode ) {
+			return;
+		}
+
 		$logger = ActionScheduler::logger();
 
 		$callbacks = array(

@@ -23,6 +23,7 @@ class Settings_Test extends ActionScheduler_UnitTestCase {
 		delete_option( Settings::OPTION_NAME );
 		remove_all_filters( 'action_scheduler_retention_period' );
 		remove_all_filters( 'action_scheduler_retention_period_for_failed' );
+		ActionScheduler::logger()->init(); // Re-hook any logger callbacks a test removed (add_action() ignores duplicates).
 		parent::tear_down();
 	}
 
@@ -90,6 +91,56 @@ class Settings_Test extends ActionScheduler_UnitTestCase {
 
 		$this->assertSame( 31, $baseline['retention_period'], 'The baseline excludes our own override.' );
 		$this->assertSame( 5 * DAY_IN_SECONDS, apply_filters( 'action_scheduler_retention_period', 31 * DAY_IN_SECONDS ), 'The override is restored afterwards.' ); // phpcs:ignore WooCommerce.Commenting.CommentHooks.MissingHookComment -- Documented in ActionScheduler_QueueCleaner.
+	}
+
+	/**
+	 * Logger callbacks must stay hooked unless overrides are enabled with a reduced logging mode, for the current site.
+	 *
+	 * @dataProvider provide_settings_that_keep_routine_logging
+	 *
+	 * @param array $stored Stored settings.
+	 */
+	public function test_remove_logger_callbacks_keeps_routine_logging( $stored ) {
+		update_option( Settings::OPTION_NAME, $stored );
+		$logger = ActionScheduler::logger();
+
+		$this->settings->remove_logger_callbacks();
+
+		$this->assertSame( 10, has_action( 'action_scheduler_stored_action', array( $logger, 'log_stored_action' ) ) );
+		$this->assertSame( 10, has_action( 'action_scheduler_begin_execute', array( $logger, 'log_started_action' ) ) );
+	}
+
+	public function provide_settings_that_keep_routine_logging() {
+		return array(
+			'overrides on, log everything'   => array(
+				array(
+					'enabled' => true,
+					'logging' => Settings::LOGGING_ALL,
+				),
+			),
+			'overrides off, reduced logging' => array(
+				array(
+					'enabled' => false,
+					'logging' => Settings::LOGGING_NO_ROUTINE,
+				),
+			),
+		);
+	}
+
+	public function test_remove_logger_callbacks_unhooks_routine_logging_when_enabled() {
+		update_option(
+			Settings::OPTION_NAME,
+			array(
+				'enabled' => true,
+				'logging' => Settings::LOGGING_NO_ROUTINE,
+			)
+		);
+		$logger = ActionScheduler::logger();
+
+		$this->settings->remove_logger_callbacks();
+
+		$this->assertFalse( has_action( 'action_scheduler_stored_action', array( $logger, 'log_stored_action' ) ) );
+		$this->assertSame( 10, has_action( 'action_scheduler_failed_execution', array( $logger, 'log_failed_action' ) ), 'Failures are still logged.' );
 	}
 
 	/**

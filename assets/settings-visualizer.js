@@ -1,4 +1,4 @@
-/* Action Scheduler: settings screen and queue visualizer (experimental). */
+/* Action Scheduler: settings screen and queue visualizer. */
 ( function () {
 	'use strict';
 

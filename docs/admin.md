@@ -26,8 +26,6 @@ Still have questions? Check out the [FAQ](/faq).
 
 ## Settings and Live Queue Visualization
 
-_Experimental, new in 4.3.0._
-
 Several of Action Scheduler's settings have long been adjustable through [filters](/perf), which means writing code. The settings screen lets administrators change the most common ones from the dashboard instead, and see what the queue is doing while they do so. To open it, click the gear icon beside the **Scheduled Actions** heading. Only users with the `manage_options` capability can see the icon or open the screen.
 
 ![Scheduled action settings, with the live queue visualization below](https://github.com/user-attachments/assets/f273567e-2a6b-4e41-9429-d60611521062)

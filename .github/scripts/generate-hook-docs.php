@@ -87,6 +87,7 @@ class ActionScheduler_Hook_Docs_Generator {
 		'Admin screens'             => array(
 			'classes/ActionScheduler_AdminView.php',
 			'classes/ActionScheduler_ListTable.php',
+			'classes/Admin/',
 		),
 		'Migration'                 => array(
 			'classes/ActionScheduler_DataController.php',

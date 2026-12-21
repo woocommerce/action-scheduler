@@ -300,7 +300,7 @@ apply_filters( 'action_scheduler_allow_async_request_runner', $allow )
 
 *Not yet documented.*
 
-Source: [classes/ActionScheduler_AsyncRequest_QueueRunner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_AsyncRequest_QueueRunner.php)
+Source: [classes/ActionScheduler_AsyncRequest_QueueRunner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_AsyncRequest_QueueRunner.php), [classes/Admin/Settings.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/Admin/Settings.php)
 
 ### `action_scheduler_async_request_sleep_seconds`
 
@@ -492,7 +492,7 @@ apply_filters( 'action_scheduler_queue_runner_batch_size', 25 )
 
 *Not yet documented.*
 
-Source: [classes/ActionScheduler_QueueRunner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_QueueRunner.php)
+Source: [classes/ActionScheduler_QueueRunner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_QueueRunner.php), [classes/Admin/Settings.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/Admin/Settings.php), [classes/Admin/Settings_Page.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/Admin/Settings_Page.php)
 
 ### `action_scheduler_queue_runner_class`
 
@@ -818,7 +818,7 @@ Parameters:
 
 - `$retention_period` (`int`) Minimum scheduled age in seconds of the actions to be deleted.
 
-Source: [classes/ActionScheduler_QueueCleaner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_QueueCleaner.php)
+Source: [classes/ActionScheduler_QueueCleaner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_QueueCleaner.php), [classes/Admin/Settings.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/Admin/Settings.php)
 
 ### `action_scheduler_retention_period_for_failed`
 
@@ -835,7 +835,7 @@ Parameters:
 
 - `$retention_period` (`int`) Retention period in seconds.
 
-Source: [classes/ActionScheduler_QueueCleaner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_QueueCleaner.php)
+Source: [classes/ActionScheduler_QueueCleaner.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_QueueCleaner.php), [classes/Admin/Settings.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/Admin/Settings.php)
 
 ### `action_scheduler_timeout_period`
 
@@ -1221,6 +1221,33 @@ History:
 - 3.1.3: Introduced.
 
 Source: [classes/ActionScheduler_ListTable.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/ActionScheduler_ListTable.php)
+
+### `action_scheduler_enable_settings_screen`
+
+*Filter*
+
+```php
+apply_filters( 'action_scheduler_enable_settings_screen', true )
+```
+
+Controls whether the settings screen (and the overrides saved through it) are available.
+
+Plugins that bundle Action Scheduler and prefer to keep its configuration under their own control can return
+false. The screen, its link and the visualizer are then removed, and any overrides an administrator saved
+earlier stop being applied (they are kept, and apply again if the filter later allows it).
+
+This is evaluated as Action Scheduler initializes, so callbacks must be added before then: for instance, from
+a plugin's main file rather than from a theme or a later hook.
+
+Parameters:
+
+- `$enabled` (`bool`) Whether the settings feature is enabled. Default true.
+
+History:
+
+- 4.3.0: Introduced.
+
+Source: [classes/Admin/Settings.php](https://github.com/woocommerce/action-scheduler/blob/trunk/classes/Admin/Settings.php)
 
 ### `action_scheduler_list_table_column_args`
 

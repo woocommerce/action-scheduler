@@ -25,9 +25,9 @@ class Settings {
 	/**
 	 * Logging modes.
 	 */
-	const LOGGING_ALL        = 'all';
-	const LOGGING_NO_ROUTINE = 'no_routine';
-	const LOGGING_NONE       = 'none';
+	const LOGGING_ALL           = 'all';
+	const LOGGING_NO_ROUTINE    = 'no_routine';
+	const LOGGING_CRITICAL_ONLY = 'critical_only';
 
 	/**
 	 * Instance.
@@ -161,7 +161,7 @@ class Settings {
 			'retention_period'        => $int( 'retention_period', 0, 3650 ),
 			'retention_period_failed' => $int( 'retention_period_failed', 0, 3650 ),
 			// A plain list rather than get_logging_modes(), to avoid loading translations this early in the request.
-			'logging'                 => isset( $input['logging'] ) && in_array( $input['logging'], array( self::LOGGING_ALL, self::LOGGING_NO_ROUTINE, self::LOGGING_NONE ), true )
+			'logging'                 => isset( $input['logging'] ) && in_array( $input['logging'], array( self::LOGGING_ALL, self::LOGGING_NO_ROUTINE, self::LOGGING_CRITICAL_ONLY ), true )
 				? $input['logging']
 				: $defaults['logging'],
 		);
@@ -174,9 +174,9 @@ class Settings {
 	 */
 	public function get_logging_modes() {
 		return array(
-			self::LOGGING_ALL        => __( 'Log everything (default)', 'action-scheduler' ),
-			self::LOGGING_NO_ROUTINE => __( 'Skip routine entries (created, started, complete)', 'action-scheduler' ),
-			self::LOGGING_NONE       => __( 'Disable all non-critical', 'action-scheduler' ),
+			self::LOGGING_ALL           => __( 'Log everything (default)', 'action-scheduler' ),
+			self::LOGGING_NO_ROUTINE    => __( 'Skip routine entries (created, started, complete)', 'action-scheduler' ),
+			self::LOGGING_CRITICAL_ONLY => __( 'Disable all non-critical', 'action-scheduler' ),
 		);
 	}
 
@@ -202,17 +202,13 @@ class Settings {
 		$mode   = $this->get( 'logging' );
 		$logger = ActionScheduler::logger();
 
-		if ( self::LOGGING_ALL === $mode ) {
-			return;
-		}
-
 		$callbacks = array(
 			'action_scheduler_stored_action' => 'log_stored_action',
 			'action_scheduler_begin_execute' => 'log_started_action',
 			'action_scheduler_after_execute' => 'log_completed_action',
 		);
 
-		if ( self::LOGGING_NONE === $mode ) {
+		if ( self::LOGGING_CRITICAL_ONLY === $mode ) {
 			$callbacks += array(
 				'action_scheduler_canceled_action'     => 'log_canceled_action',
 				'action_scheduler_reset_action'        => 'log_reset_action',
@@ -274,40 +270,76 @@ class Settings {
 	public function get_baseline_values() {
 		$this->remove_overrides();
 
-		// The filters below are documented where Action Scheduler itself applies them.
-		// phpcs:disable WooCommerce.Commenting.CommentHooks.MissingHookComment
-		$values = array(
-			'concurrent_batches'      => (int) ActionScheduler::runner()->get_allowed_concurrent_batches(),
-			'batch_size'              => (int) apply_filters( 'action_scheduler_queue_runner_batch_size', 25 ),
-			'async_runner'            => (bool) apply_filters( 'action_scheduler_allow_async_request_runner', true ),
-			'retention_period'        => (int) ceil( (int) apply_filters( 'action_scheduler_retention_period', 31 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
-			'retention_period_failed' => (int) ceil( (int) apply_filters( 'action_scheduler_retention_period_for_failed', 93 * DAY_IN_SECONDS ) / DAY_IN_SECONDS ),
-		);
-		// phpcs:enable WooCommerce.Commenting.CommentHooks.MissingHookComment
-
-		if ( $this->get( 'enabled' ) ) {
-			$this->add_overrides();
+		// Third-party callbacks run below, so make sure our overrides are restored even if one of them throws.
+		try {
+			// The filters below are documented where Action Scheduler itself applies them.
+			// phpcs:disable WooCommerce.Commenting.CommentHooks.MissingHookComment
+			$values = array(
+				'concurrent_batches'      => (int) ActionScheduler::runner()->get_allowed_concurrent_batches(),
+				'batch_size'              => (int) apply_filters( 'action_scheduler_queue_runner_batch_size', 25 ),
+				'async_runner'            => (bool) apply_filters( 'action_scheduler_allow_async_request_runner', true ),
+				'retention_period'        => self::retention_seconds_to_days( apply_filters( 'action_scheduler_retention_period', 31 * DAY_IN_SECONDS ), 31 ),
+				'retention_period_failed' => self::retention_seconds_to_days( apply_filters( 'action_scheduler_retention_period_for_failed', 93 * DAY_IN_SECONDS ), 93 ),
+			);
+			// phpcs:enable WooCommerce.Commenting.CommentHooks.MissingHookComment
+		} finally {
+			if ( $this->get( 'enabled' ) ) {
+				$this->add_overrides();
+			}
 		}
 
 		return $values;
 	}
 
 	/**
-	 * Override for action_scheduler_queue_runner_concurrent_batches.
+	 * Convert a retention period returned by a filter into whole days, interpreting it the same way
+	 * ActionScheduler_QueueCleaner::delete_old_actions() does: anything non-numeric (such as null, from a callback that
+	 * forgot to return a value) means the default, and negative values mean zero. Partial days are rounded up, so that
+	 * adopting the result as an override never shortens retention.
 	 *
+	 * @param mixed $seconds      Value returned by the filter.
+	 * @param int   $default_days Days to use if the value is not numeric.
 	 * @return int
 	 */
-	public function filter_concurrent_batches() {
-		return $this->get( 'concurrent_batches' );
+	private static function retention_seconds_to_days( $seconds, $default_days ) {
+		if ( ! is_numeric( $seconds ) ) {
+			return $default_days;
+		}
+
+		return (int) ceil( max( 0, (int) $seconds ) / DAY_IN_SECONDS );
+	}
+
+	/**
+	 * Whether overrides apply right now.
+	 *
+	 * The callbacks are attached once per request, according to the site that request started on. After
+	 * switch_to_blog(), the current site may not have overrides enabled, in which case the callbacks must leave the
+	 * value they receive alone.
+	 *
+	 * @return bool
+	 */
+	private function overrides_active() {
+		return (bool) $this->get( 'enabled' );
+	}
+
+	/**
+	 * Override for action_scheduler_queue_runner_concurrent_batches.
+	 *
+	 * @param mixed $value Value from earlier callbacks.
+	 * @return mixed
+	 */
+	public function filter_concurrent_batches( $value = null ) {
+		return $this->overrides_active() ? $this->get( 'concurrent_batches' ) : $value;
 	}
 
 	/**
 	 * Override for action_scheduler_queue_runner_batch_size.
 	 *
-	 * @return int
+	 * @param mixed $value Value from earlier callbacks.
+	 * @return mixed
 	 */
-	public function filter_batch_size() {
-		return $this->get( 'batch_size' );
+	public function filter_batch_size( $value = null ) {
+		return $this->overrides_active() ? $this->get( 'batch_size' ) : $value;
 	}
 
 	/**
@@ -316,9 +348,14 @@ class Settings {
 	 * When disabled, async requests are never allowed. When enabled, we re-evaluate the same conditions the async
 	 * runner itself uses, so that another callback which disabled the runner does not win over our setting.
 	 *
-	 * @return bool
+	 * @param mixed $value Value from earlier callbacks.
+	 * @return mixed
 	 */
-	public function filter_async_runner() {
+	public function filter_async_runner( $value = null ) {
+		if ( ! $this->overrides_active() ) {
+			return $value;
+		}
+
 		if ( ! $this->get( 'async_runner' ) ) {
 			return false;
 		}
@@ -331,18 +368,20 @@ class Settings {
 	/**
 	 * Override for action_scheduler_retention_period.
 	 *
-	 * @return int
+	 * @param mixed $value Value from earlier callbacks.
+	 * @return mixed
 	 */
-	public function filter_retention_period() {
-		return $this->get( 'retention_period' ) * DAY_IN_SECONDS;
+	public function filter_retention_period( $value = null ) {
+		return $this->overrides_active() ? $this->get( 'retention_period' ) * DAY_IN_SECONDS : $value;
 	}
 
 	/**
 	 * Override for action_scheduler_retention_period_for_failed.
 	 *
-	 * @return int
+	 * @param mixed $value Value from earlier callbacks.
+	 * @return mixed
 	 */
-	public function filter_retention_period_failed() {
-		return $this->get( 'retention_period_failed' ) * DAY_IN_SECONDS;
+	public function filter_retention_period_failed( $value = null ) {
+		return $this->overrides_active() ? $this->get( 'retention_period_failed' ) * DAY_IN_SECONDS : $value;
 	}
 }

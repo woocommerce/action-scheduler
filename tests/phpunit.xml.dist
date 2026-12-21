@@ -22,6 +22,7 @@
 			<file phpVersion="5.6">./phpunit/logging/ActionScheduler_DBLogger_Test.php</file>
 		</testsuite>
 		<testsuite name="Action Scheduler">
+			<directory>./phpunit/admin</directory>
 			<directory>./phpunit/helpers</directory>
 			<directory>./phpunit/jobs</directory>
 			<directory>./phpunit/lock</directory>

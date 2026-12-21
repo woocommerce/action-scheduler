@@ -11,6 +11,7 @@
 	var STORAGE_KEY = 'actionSchedulerVisualizerEnabled';
 	var MIN_POLL = Math.max( 2000, config.minPoll || 2000 );
 	var STALL_AFTER = config.stallAfter || 20000;
+	var MAX_ERROR_BACKOFF = 60000;
 
 	/* ---- Helpers ---- */
 
@@ -72,6 +73,7 @@
 
 	var body = document.getElementById( 'as-vis-body' );
 	var status = document.getElementById( 'as-vis-status' );
+	var announcer = document.getElementById( 'as-vis-announce' );
 	var stats = document.getElementById( 'as-vis-stats' );
 	var bucketsList = document.getElementById( 'as-vis-buckets' );
 	var dueDots = document.getElementById( 'as-vis-due-dots' );
@@ -87,13 +89,27 @@
 	var requestId = 0;
 	var watchdog = null;
 	var lastStart = null; // When the most recent request started (performance.now()), even if since aborted.
+	var consecutiveErrors = 0;
 
 	var bucketLabels = i18n.buckets || {};
 	var segmentLabels = i18n.segments || {};
 
-	function setStatus( text, isError ) {
+	/**
+	 * Update the visible status. Unless `quiet` is set (as it is for the routine timings shown after every poll), the
+	 * text is also announced to screen readers, but only when it differs from the previous announcement.
+	 */
+	function setStatus( text, isError, quiet ) {
 		status.textContent = text;
 		status.classList.toggle( 'is-error', !! isError );
+		if ( ! quiet ) {
+			announce( text );
+		}
+	}
+
+	function announce( text ) {
+		if ( announcer && announcer.textContent !== text ) {
+			announcer.textContent = text;
+		}
 	}
 
 	/**
@@ -177,15 +193,22 @@
 					throw new Error( message );
 				}
 				var duration = performance.now() - started;
+				consecutiveErrors = 0;
 				interval = nextInterval( duration );
 				render( json.data );
-				setStatus( sprintf( i18n.polling, interval / 1000, Math.round( duration ), json.data.query_ms ) );
+				setStatus( sprintf( i18n.polling, interval / 1000, Math.round( duration ), json.data.query_ms ), false, true );
+				announce( '' ); // So that a later error, even a repeat of an earlier one, is announced.
 			} )
 			.catch( function ( error ) {
 				if ( id !== requestId || ( error && 'AbortError' === error.name ) ) {
 					return;
 				}
-				interval = nextInterval( performance.now() - started );
+				// Back off on repeated failures: a quick error response would otherwise never trip the stall guard.
+				consecutiveErrors++;
+				interval = Math.max(
+					nextInterval( performance.now() - started ),
+					Math.min( MAX_ERROR_BACKOFF, MIN_POLL * Math.pow( 2, consecutiveErrors - 1 ) )
+				);
 				setStatus( sprintf( i18n.error, error.message, interval / 1000 ), true );
 			} )
 			.then( function () {
@@ -224,6 +247,7 @@
 		status.classList.add( 'is-error' );
 		status.appendChild( document.createTextNode( ( status.textContent ? ' · ' : '' ) ) );
 		status.appendChild( el( 'strong', { text: i18n.stalled } ) );
+		announce( i18n.stalled );
 	}
 
 	/**
@@ -255,6 +279,7 @@
 			resume();
 		} else {
 			requestId++;
+			consecutiveErrors = 0;
 			inFlight = false;
 			clearTimeout( timer );
 			clearTimeout( watchdog );
@@ -383,22 +408,28 @@
 		] );
 
 		if ( ! claim ) {
-			return el( 'div', { class: 'as-vis-lane is-idle' }, [ label, el( 'div', { class: 'as-vis-track' } ) ] );
+			return el( 'div', { class: 'as-vis-lane is-idle' }, [ label, el( 'div', { class: 'as-vis-track', 'aria-hidden': 'true' } ) ] );
 		}
 
 		var c = claim.counts;
 		var order = [ 'complete', 'failed', 'canceled', 'running', 'pending' ];
-		var segments = order
-			.filter( function ( key ) {
-				return c[ key ] > 0;
-			} )
-			.map( function ( key ) {
-				return el( 'i', {
-					class: 'seg-' + key,
-					style: 'flex-grow:' + c[ key ],
-					title: ( segmentLabels[ key ] || key ) + ': ' + c[ key ],
-				} );
+		var present = order.filter( function ( key ) {
+			return c[ key ] > 0;
+		} );
+		var segments = present.map( function ( key ) {
+			return el( 'i', {
+				class: 'seg-' + key,
+				style: 'flex-grow:' + c[ key ],
+				title: ( segmentLabels[ key ] || key ) + ': ' + c[ key ],
 			} );
+		} );
+
+		// The coloured track is only a picture of these counts, so give screen readers the counts themselves.
+		var summary = present
+			.map( function ( key ) {
+				return ( segmentLabels[ key ] || key ) + ': ' + formatNumber( c[ key ] );
+			} )
+			.join( ', ' );
 
 		var hooks = ( claim.running || [] )
 			.map( function ( r ) {
@@ -408,8 +439,14 @@
 
 		return el( 'div', { class: 'as-vis-lane' + ( over ? ' is-over' : '' ) }, [
 			label,
-			el( 'div', { class: 'as-vis-track' }, segments ),
-			hooks ? el( 'div', { class: 'as-vis-hook', text: '▶ ' + hooks, title: hooks } ) : null,
+			el( 'div', { class: 'as-vis-track', 'aria-hidden': 'true' }, segments ),
+			summary ? el( 'span', { class: 'screen-reader-text', text: summary } ) : null,
+			hooks
+				? el( 'div', { class: 'as-vis-hook', title: hooks }, [
+						el( 'span', { 'aria-hidden': 'true', text: '▶ ' } ),
+						document.createTextNode( hooks ),
+				  ] )
+				: null,
 		] );
 	}
 

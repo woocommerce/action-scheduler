@@ -427,7 +427,7 @@ class Settings_Page {
 						3650,
 						__( 'days', 'action-scheduler' ),
 						'action_scheduler_retention_period',
-						__( 'Completed and canceled actions older than this are deleted.', 'action-scheduler' )
+						__( 'Completed and canceled actions older than this are deleted. 0 deletes them at the next cleanup.', 'action-scheduler' )
 					);
 					$this->number_row(
 						'retention_period_failed',
@@ -438,7 +438,7 @@ class Settings_Page {
 						3650,
 						__( 'days', 'action-scheduler' ),
 						'action_scheduler_retention_period_for_failed',
-						__( 'Failed actions older than this are deleted.', 'action-scheduler' )
+						__( 'Failed actions older than this are deleted. 0 deletes them at the next cleanup.', 'action-scheduler' )
 					);
 					?>
 					<div class="as-setting">
@@ -526,17 +526,20 @@ class Settings_Page {
 	private function render_visualizer() {
 		$supported = self::is_visualizer_supported();
 		?>
-		<div class="as-vis<?php echo $supported ? '' : ' is-unsupported'; ?>" id="as-vis" data-state="off">
+		<div class="as-vis" id="as-vis" data-state="off">
 			<div class="as-vis-head">
 				<h2><?php esc_html_e( 'Live queue visualization', 'action-scheduler' ); ?></h2>
 				<label class="as-vis-toggle">
-					<input type="checkbox" id="as-vis-toggle" <?php disabled( ! $supported ); ?> <?php echo $supported ? '' : 'aria-describedby="as-vis-unsupported"'; ?>>
+					<input type="checkbox" id="as-vis-toggle" <?php disabled( ! $supported ); ?> aria-describedby="<?php echo $supported ? 'as-vis-note' : 'as-vis-unsupported'; ?>">
 					<?php esc_html_e( 'Enable', 'action-scheduler' ); ?>
+					<span class="screen-reader-text"><?php esc_html_e( 'live queue visualization', 'action-scheduler' ); ?></span>
 				</label>
-				<span class="as-vis-status" id="as-vis-status" aria-live="polite"></span>
+				<?php // Routine poll timings go here; only changes of state are announced, via the live region below. ?>
+				<span class="as-vis-status" id="as-vis-status"></span>
+				<span class="screen-reader-text" id="as-vis-announce" aria-live="polite"></span>
 			</div>
 			<?php if ( $supported ) : ?>
-				<p class="description as-vis-off-note">
+				<p class="description as-vis-off-note" id="as-vis-note">
 					<?php esc_html_e( 'Off by default: when enabled, this panel queries the database every few seconds (never more often than every 2 seconds, and less often if responses are slow).', 'action-scheduler' ); ?>
 				</p>
 			<?php else : ?>
@@ -581,6 +584,7 @@ class Settings_Page {
 						<ul class="as-vis-legend">
 							<li><i class="seg-complete"></i><?php esc_html_e( 'Complete', 'action-scheduler' ); ?></li>
 							<li><i class="seg-failed"></i><?php esc_html_e( 'Failed', 'action-scheduler' ); ?></li>
+							<li><i class="seg-canceled"></i><?php esc_html_e( 'Canceled', 'action-scheduler' ); ?></li>
 							<li><i class="seg-running"></i><?php esc_html_e( 'Running', 'action-scheduler' ); ?></li>
 							<li><i class="seg-pending"></i><?php esc_html_e( 'Claimed, waiting', 'action-scheduler' ); ?></li>
 						</ul>
@@ -688,7 +692,7 @@ class Settings_Page {
 		// Active claims: those still holding pending or in-progress actions.
 		$claim_ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT DISTINCT claim_id FROM {$wpdb->actionscheduler_actions} WHERE claim_id != 0 AND status IN ( %s, %s )",
+				"SELECT DISTINCT claim_id FROM {$wpdb->actionscheduler_actions} WHERE claim_id != 0 AND status IN ( %s, %s ) ORDER BY claim_id",
 				ActionScheduler_Store::STATUS_PENDING,
 				ActionScheduler_Store::STATUS_RUNNING
 			)
@@ -705,7 +709,6 @@ class Settings_Page {
 			foreach ( $claim_ids as $id ) {
 				$claims[ $id ] = array(
 					'id'      => $id,
-					'created' => null,
 					'age'     => null,
 					'counts'  => array(
 						'complete' => 0,
@@ -753,9 +756,8 @@ class Settings_Page {
 			foreach ( (array) $created as $row ) {
 				$id = (int) $row['claim_id'];
 				if ( isset( $claims[ $id ] ) ) {
-					$ts                       = strtotime( $row['date_created_gmt'] . ' UTC' );
-					$claims[ $id ]['created'] = $row['date_created_gmt'];
-					$claims[ $id ]['age']     = false === $ts ? null : max( 0, $now - $ts );
+					$ts                   = strtotime( $row['date_created_gmt'] . ' UTC' );
+					$claims[ $id ]['age'] = false === $ts ? null : max( 0, $now - $ts );
 				}
 			}
 
@@ -776,19 +778,18 @@ class Settings_Page {
 				}
 			}
 
-			foreach ( $this->get_claim_contexts( $id_list ) as $id => $context ) {
+			$contexts = $this->get_claim_contexts( $id_list );
+			if ( is_wp_error( $contexts ) ) {
+				return $contexts;
+			}
+
+			foreach ( $contexts as $id => $context ) {
 				if ( isset( $claims[ $id ] ) ) {
 					$claims[ $id ]['context'] = $context;
 				}
 			}
 
-			// Oldest claims first, so lanes are reasonably stable between polls.
-			usort(
-				$claims,
-				function ( $a, $b ) {
-					return $a['id'] - $b['id'];
-				}
-			);
+			// Claims were fetched oldest first (by ID), so lanes are reasonably stable between polls.
 		}
 
 		$oldest_due_age = null;
@@ -800,7 +801,6 @@ class Settings_Page {
 		$runner = ActionScheduler::runner();
 
 		return array(
-			'time'     => $now,
 			'settings' => array(
 				'overrides'          => (bool) $this->settings->get( 'enabled' ),
 				'concurrent_batches' => (int) $runner->get_allowed_concurrent_batches(),
@@ -845,7 +845,8 @@ class Settings_Page {
 	}
 
 	/**
-	 * An error for a failed snapshot query. The database error itself is not exposed.
+	 * An error for a failed snapshot query. The database error itself is not exposed to the browser (wpdb already
+	 * writes it to the PHP error log, unless errors have been suppressed).
 	 *
 	 * @return WP_Error
 	 */
@@ -861,7 +862,7 @@ class Settings_Page {
 	 * Claims that have not yet started an action have no context.
 	 *
 	 * @param string $id_list Comma-separated list of claim IDs (integers only).
-	 * @return array Claim ID => context string.
+	 * @return array|WP_Error Claim ID => context string, or an error if the query failed.
 	 */
 	private function get_claim_contexts( $id_list ) {
 		global $wpdb;
@@ -895,7 +896,11 @@ class Settings_Page {
 			WHERE a.claim_id IN ( {$id_list} ) AND a.status != %s AND ( " . implode( ' OR ', $likes ) . ' )
 			ORDER BY l.log_id DESC';
 
-		$rows     = $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+		if ( $wpdb->last_error ) {
+			return $this->query_error();
+		}
+
 		$contexts = array();
 
 		foreach ( (array) $rows as $row ) {

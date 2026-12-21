@@ -159,6 +159,7 @@ class Settings_Test extends ActionScheduler_UnitTestCase {
 		$this->assertFalse( has_filter( 'action_scheduler_queue_runner_batch_size', array( $this->settings, 'filter_batch_size' ) ), 'Saved overrides are not applied.' );
 
 		remove_filter( 'action_scheduler_enable_settings_screen', '__return_false' );
+		$this->settings = new Settings(); // Fresh instance, so this half does not depend on what the first init() did.
 		$this->settings->init();
 
 		$this->assertTrue( $this->settings->is_available() );

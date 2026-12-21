@@ -278,11 +278,28 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	 * @param int                    $action_id Action ID.
 	 */
 	protected function schedule_next_instance( ActionScheduler_Action $action, $action_id ) {
+		try {
+			$status = $this->store->get_status( $action_id );
+		} catch ( InvalidArgumentException $e ) {
+			/*
+			 * The store could not find the action, most likely because it was deleted while running, so a new
+			 * instance is not scheduled. This only applies to stores that throw for a missing action: one that
+			 * returns null instead (such as the hybrid store used during migration) still reaches repeat() below.
+			 */
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log(
+				sprintf(
+					'Did not schedule the next instance of action %1$d, as its status could not be determined: %2$s',
+					$action_id,
+					$e->getMessage()
+				)
+			);
+
+			return;
+		}
+
 		// If a recurring action has been consistently failing, we may wish to stop rescheduling it.
-		if (
-			ActionScheduler_Store::STATUS_FAILED === $this->store->get_status( $action_id )
-			&& $this->recurring_action_is_consistently_failing( $action, $action_id )
-		) {
+		if ( ActionScheduler_Store::STATUS_FAILED === $status && $this->recurring_action_is_consistently_failing( $action, $action_id ) ) {
 			ActionScheduler_Logger::instance()->log(
 				$action_id,
 				__( 'This action appears to be consistently failing. A new instance will not be scheduled.', 'action-scheduler' )

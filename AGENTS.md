@@ -55,7 +55,8 @@ Many existing classes exist in the global namespace, but it is preferred that ne
 
 `ActionScheduler::autoload()` (./classes/abstracts/ActionScheduler.php) is *not* PSR-4, and adding a class usually means editing it:
 
-- Namespaced classes must have the `Action_Scheduler\` prefix and match the `Migration` or `WP_CLI` namespace and its class classifier. Global `ActionScheduler_*` classes are rejected in namespaced requests. The bare class name is then resolved, so a new sub-namespace does not map to a new directory on its own.
+- Classes in the `Action_Scheduler\Admin` namespace are the exception: they resolve PSR-4 style to ./classes/Admin/, guarded by a class-name pattern and a `file_exists()` check, and nothing else needs registering for them.
+- Other namespaced classes must have the `Action_Scheduler\` prefix and match the `Migration` or `WP_CLI` namespace and its class classifier. Global `ActionScheduler_*` classes are rejected in namespaced requests. The bare class name is then resolved, so a new sub-namespace does not map to a new directory on its own.
 - Resolution runs through hardcoded `static` arrays, one per helper (`is_class_abstract()`, `is_class_migration()`, `is_class_cli()`), plus suffix branches for `Schedule`/`Action`/`Schema`/`Deprecated` and a prefix branch for `ActionScheduler_`.
 - A name matching none of the above falls through to the top level of ./classes/, or is not loaded at all.
 
@@ -73,6 +74,7 @@ Within ./classes/, code is generally grouped by type (though a number of classes
 - data-stores/ → the concrete store and logger implementations. `ActionScheduler_DBStore` (custom tables) is the modern default; `ActionScheduler_wpPostStore` is the legacy post-based store; `ActionScheduler_HybridStore` bridges the two while a site is still migrating. Loggers follow the same pattern (`ActionScheduler_DBLogger` and `ActionScheduler_wpCommentLogger`).
 - schema/ → custom table definitions for the store and logger.
 - migration/ → the machinery that moves sites from the post store to the custom tables, including a dry-run mode.
+- Admin/ → the settings screen and the overrides it applies (`Action_Scheduler\Admin\Settings`, `Settings_Page`). Namespaced and loaded PSR-4 style (see above).
 - WP_CLI/ → command implementations. Newer commands are namespaced (see ./classes/WP_CLI/Action/), older ones are not.
 
 The admin surface is one of the top-level groupings referred to above, and is worth knowing about before touching anything user-facing:

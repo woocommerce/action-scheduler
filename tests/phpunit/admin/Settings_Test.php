@@ -143,6 +143,28 @@ class Settings_Test extends ActionScheduler_UnitTestCase {
 		$this->assertSame( 10, has_action( 'action_scheduler_failed_execution', array( $logger, 'log_failed_action' ) ), 'Failures are still logged.' );
 	}
 
+	public function test_settings_screen_filter_disables_overrides_and_screen() {
+		update_option(
+			Settings::OPTION_NAME,
+			array(
+				'enabled'    => true,
+				'batch_size' => 7,
+			)
+		);
+		add_filter( 'action_scheduler_enable_settings_screen', '__return_false' );
+
+		$this->settings->init();
+
+		$this->assertFalse( $this->settings->is_available() );
+		$this->assertFalse( has_filter( 'action_scheduler_queue_runner_batch_size', array( $this->settings, 'filter_batch_size' ) ), 'Saved overrides are not applied.' );
+
+		remove_filter( 'action_scheduler_enable_settings_screen', '__return_false' );
+		$this->settings->init();
+
+		$this->assertTrue( $this->settings->is_available() );
+		$this->assertSame( Settings::FILTER_PRIORITY, has_filter( 'action_scheduler_queue_runner_batch_size', array( $this->settings, 'filter_batch_size' ) ) );
+	}
+
 	/**
 	 * The callbacks are attached for the whole request, but after switch_to_blog() the current site may not have
 	 * overrides enabled: its values must then pass through untouched.

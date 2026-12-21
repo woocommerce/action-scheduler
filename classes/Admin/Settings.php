@@ -44,6 +44,13 @@ class Settings {
 	private $memo = null;
 
 	/**
+	 * Whether the settings feature is available, as decided by init().
+	 *
+	 * @var bool
+	 */
+	private $available = false;
+
+	/**
 	 * Get instance.
 	 *
 	 * @return Settings
@@ -60,6 +67,26 @@ class Settings {
 	 * Setup hooks.
 	 */
 	public function init() {
+		/**
+		 * Controls whether the settings screen (and the overrides saved through it) are available.
+		 *
+		 * Plugins that bundle Action Scheduler and prefer to keep its configuration under their own control can return
+		 * false. The screen, its link and the visualizer are then removed, and any overrides an administrator saved
+		 * earlier stop being applied (they are kept, and apply again if the filter later allows it).
+		 *
+		 * This is evaluated as Action Scheduler initializes, so callbacks must be added before then: for instance, from
+		 * a plugin's main file rather than from a theme or a later hook.
+		 *
+		 * @since 4.3.0
+		 *
+		 * @param bool $enabled Whether the settings feature is enabled. Default true.
+		 */
+		$this->available = (bool) apply_filters( 'action_scheduler_enable_settings_screen', true );
+
+		if ( ! $this->available ) {
+			return;
+		}
+
 		if ( $this->get( 'enabled' ) ) {
 			$this->add_overrides();
 
@@ -74,6 +101,15 @@ class Settings {
 		if ( is_admin() ) {
 			Settings_Page::instance()->init( $this );
 		}
+	}
+
+	/**
+	 * Whether the settings feature is available on this site (see the action_scheduler_enable_settings_screen filter).
+	 *
+	 * @return bool
+	 */
+	public function is_available() {
+		return $this->available;
 	}
 
 	/**

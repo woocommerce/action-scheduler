@@ -767,7 +767,7 @@ class ActionScheduler_ListTable extends ActionScheduler_Abstract_ListTable {
 	protected function display_header() {
 		echo '<h1 class="wp-heading-inline">' . esc_html( $this->table_header ) . '</h1>';
 
-		if ( current_user_can( 'manage_options' ) ) {
+		if ( current_user_can( 'manage_options' ) && \Action_Scheduler\Admin\Settings::instance()->is_available() ) {
 			printf(
 				' <a href="%1$s" class="as-settings-link" title="%2$s" aria-label="%2$s" style="text-decoration:none;vertical-align:middle;display:inline-block;margin:0 0 4px 6px;padding-bottom:4px"><span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></a>',
 				esc_url( \Action_Scheduler\Admin\Settings_Page::get_url( \Action_Scheduler\Admin\Settings_Page::get_current_screen_url() ) ),

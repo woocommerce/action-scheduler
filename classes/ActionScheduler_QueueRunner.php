@@ -187,6 +187,10 @@ class ActionScheduler_QueueRunner extends ActionScheduler_Abstract_QueueRunner {
 		$this->processed_actions_count = 0;
 		if ( false === $this->has_maximum_concurrent_batches() ) {
 			$batch_size = apply_filters( 'action_scheduler_queue_runner_batch_size', 25 );
+
+			// Exclude setup and cleanup from the average, but keep them in the overall time budget.
+			$this->batch_start_time = $this->get_execution_time();
+
 			// Note: gc_collect_cycles() was considered here and in do_batch/clear_caches, but rejected:
 			// upside is speculative, GC sweep cost scales with object count and can cause pauses.
 			do {

@@ -37,6 +37,13 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 	private $created_time;
 
 	/**
+	 * Execution time elapsed before the first batch of the current queue run.
+	 *
+	 * @var float
+	 */
+	protected $batch_start_time = 0;
+
+	/**
 	 * ActionScheduler_Abstract_QueueRunner constructor.
 	 *
 	 * @param ActionScheduler_Store|null             $store Store object.
@@ -479,9 +486,9 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 			return $execution_time >= $max_execution_time;
 		}
 
-		$time_per_action       = $execution_time / $processed_actions;
+		$time_per_action       = max( 0, $execution_time - $this->batch_start_time ) / $processed_actions;
 		$estimated_time        = $execution_time + ( $time_per_action * 3 );
-		$likely_to_be_exceeded = $estimated_time > $max_execution_time;
+		$likely_to_be_exceeded = $execution_time >= $max_execution_time || $estimated_time > $max_execution_time;
 
 		return apply_filters( 'action_scheduler_maximum_execution_time_likely_to_be_exceeded', $likely_to_be_exceeded, $this, $processed_actions, $execution_time, $max_execution_time );
 	}

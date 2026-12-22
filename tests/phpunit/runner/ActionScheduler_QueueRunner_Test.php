@@ -13,6 +13,43 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertEquals( 0, $actions_run );
 	}
 
+	/**
+	 * Time spent before processing counts toward the limit but not the average action duration.
+	 */
+	public function test_run_excludes_setup_time_from_average_action_duration() {
+		$elapsed = 10;
+		$cost    = 4;
+		$runner  = $this->getMockBuilder( ActionScheduler_QueueRunner::class )
+			->setMethods( array( 'get_execution_time', 'do_batch' ) )
+			->getMock();
+		$runner->method( 'get_execution_time' )->willReturnCallback(
+			static function () use ( &$elapsed ) {
+				return $elapsed;
+			}
+		);
+
+		// Simulate one action per batch, with a finite queue even if the time check fails.
+		$remaining = 12;
+		$runner->method( 'do_batch' )->willReturnCallback(
+			static function () use ( &$elapsed, &$cost, &$remaining ) {
+				if ( 0 === $remaining ) {
+					return 0;
+				}
+				--$remaining;
+				$elapsed += $cost;
+				return 1;
+			}
+		);
+
+		// With a 30-second limit, the estimate after three actions is 10 + 12 + ( 3 * 4 ) = 34 seconds.
+		$this->assertSame( 3, $runner->run() );
+		$this->assertSame( 22, $elapsed );
+
+		// A second run starts a new average, but still counts all 22 seconds against the limit.
+		$cost = 1;
+		$this->assertSame( 6, $runner->run() );
+	}
+
 	public function test_run() {
 		$store  = ActionScheduler::store();
 		$runner = ActionScheduler_Mocker::get_queue_runner( $store );

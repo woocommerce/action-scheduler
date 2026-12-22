@@ -153,7 +153,7 @@ class System_Command {
 		$path     = $source;
 
 		if ( ! $fullpath ) {
-			$path = str_replace( ABSPATH, '', $path );
+			$path = $this->relative_source_path( $path );
 		}
 
 		if ( ! $all ) {
@@ -175,7 +175,7 @@ class System_Command {
 			$path   = $check_source;
 
 			if ( ! $fullpath ) {
-				$path = str_replace( ABSPATH, '', $path );
+				$path = $this->relative_source_path( $path );
 			}
 
 			$rows[ $check_source ] = array(
@@ -191,6 +191,19 @@ class System_Command {
 
 		$formatter = new \WP_CLI\Formatter( $assoc_args, array( 'source', 'version', 'active' ) );
 		$formatter->display_items( $rows );
+	}
+
+	/**
+	 * Make a registered path relative only when it is inside the WordPress installation.
+	 *
+	 * @param string $path Source file or directory.
+	 * @return string
+	 */
+	private function relative_source_path( string $path ): string {
+		$root = wp_normalize_path( ABSPATH );
+		$path = wp_normalize_path( $path );
+
+		return 0 === strpos( $path, $root ) ? substr( $path, strlen( $root ) ) : $path;
 	}
 
 	/**

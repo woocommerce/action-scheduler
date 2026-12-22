@@ -24,8 +24,13 @@ class Cancel_Command extends \ActionScheduler_WPCLI_Command {
 			$hook = $this->args[0];
 		}
 
-		if ( ! empty( $callback_args ) ) {
-			$callback_args = json_decode( $callback_args, true );
+		if ( null !== $callback_args ) {
+			$callback_args = is_string( $callback_args ) ? json_decode( $callback_args, true ) : $callback_args;
+
+			// A null filter would cancel actions regardless of their arguments.
+			if ( ! is_array( $callback_args ) ) {
+				\WP_CLI::error( __( 'The --args value must be a JSON array or object.', 'action-scheduler' ) );
+			}
 		}
 
 		if ( $all ) {

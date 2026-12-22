@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Fix - Reject invalid --args filters before cancelling actions with WP-CLI.
 * Fix - Stop reporting an action as failed when its callback succeeds but the action is deleted while it runs, for instance by the callback itself.
 * Fix - Prevent a fatal error when a recurring action is deleted while its callback is running.
 * Enhancement - Collapse long action arguments on the Scheduled Actions screen behind an expandable summary, so that a single action with large arguments no longer stretches its row far down the page.

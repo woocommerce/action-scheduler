@@ -34,6 +34,34 @@ class as_get_scheduled_actions_Test extends ActionScheduler_UnitTestCase {
 		}
 	}
 
+	/**
+	 * A DateTime filter must represent the same instant as its Unix timestamp.
+	 *
+	 * @testWith ["date"]
+	 *           ["modified"]
+	 *
+	 * @param string $field Date field to filter.
+	 */
+	public function test_scheduled_action_queries_respect_datetime_timezone( $field ) {
+		$hook      = uniqid();
+		$action_id = as_schedule_single_action( time(), $hook );
+		ActionScheduler::store()->log_execution( $action_id );
+
+		// An hour ago in Kolkata is still ahead of the current UTC wall time.
+		$since    = new DateTime( '-1 hour', new DateTimeZone( 'Asia/Kolkata' ) );
+		$query    = array(
+			'hook'              => $hook,
+			$field . '_compare' => '>=',
+			$field              => $since->getTimestamp(),
+		);
+		$expected = as_get_scheduled_actions( $query, 'ids' );
+		$this->assertContains( $action_id, array_map( 'intval', $expected ) );
+
+		$query[ $field ] = $since;
+		$this->assertSame( $expected, as_get_scheduled_actions( $query, 'ids' ) );
+		$this->assertSame( 'Asia/Kolkata', $since->getTimezone()->getName() );
+	}
+
 	public function test_date_queries() {
 		$actions = as_get_scheduled_actions(
 			array(

@@ -203,7 +203,7 @@ class System_Command {
 		$root = wp_normalize_path( ABSPATH );
 		$path = wp_normalize_path( $path );
 
-		return 0 === strpos( $path, $root ) ? substr( $path, strlen( $root ) ) : $path;
+		return str_starts_with( $path, $root ) ? substr( $path, strlen( $root ) ) : $path;
 	}
 
 	/**

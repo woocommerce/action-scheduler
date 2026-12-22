@@ -465,6 +465,10 @@ function as_get_scheduled_actions( $args = array(), $return_format = OBJECT ) {
 	$store = ActionScheduler::store();
 	foreach ( array( 'date', 'modified' ) as $key ) {
 		if ( isset( $args[ $key ] ) ) {
+			// Preserve the instant instead of interpreting the object's local time as UTC.
+			if ( $args[ $key ] instanceof DateTime ) {
+				$args[ $key ] = $args[ $key ]->format( 'U' );
+			}
 			$args[ $key ] = as_get_datetime_object( $args[ $key ] );
 		}
 	}

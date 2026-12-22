@@ -52,12 +52,12 @@ class List_Command extends \ActionScheduler_WPCLI_Command {
 		$formatter  = new \WP_CLI\Formatter( $this->assoc_args, $fields );
 		$query_args = $this->assoc_args;
 
-		/**
-		 * The `claimed` parameter expects a boolean or integer:
-		 * check for string 'false', and set explicitly to `false` boolean.
-		 */
-		if ( array_key_exists( 'claimed', $query_args ) && 'false' === strtolower( $query_args['claimed'] ) ) {
-			$query_args['claimed'] = false;
+		// Convert boolean strings without treating numeric claim IDs as booleans.
+		if ( isset( $query_args['claimed'] ) && is_string( $query_args['claimed'] ) ) {
+			$claimed = strtolower( $query_args['claimed'] );
+			if ( in_array( $claimed, array( 'true', 'false' ), true ) ) {
+				$query_args['claimed'] = 'true' === $claimed;
+			}
 		}
 
 		$return_format = 'OBJECT';

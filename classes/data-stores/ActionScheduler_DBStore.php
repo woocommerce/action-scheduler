@@ -1319,7 +1319,7 @@ AND args = %s
 			$group_ids = $this->get_group_ids( $group, false );
 
 			// throw exception if no matching group(s) found, this matches ActionScheduler_wpPostStore's behaviour.
-			if ( empty( $group_ids ) ) {
+			if ( empty( $group_ids ) && 'IN' === $group_operator ) {
 				throw new InvalidArgumentException(
 					sprintf(
 						/* translators: %s: group name(s) */
@@ -1334,8 +1334,10 @@ AND args = %s
 				);
 			}
 
-			$id_list = implode( ',', array_map( 'intval', $group_ids ) );
-			$where  .= " AND group_id {$group_operator} ( $id_list )";
+			if ( ! empty( $group_ids ) ) {
+				$id_list = implode( ',', array_map( 'intval', $group_ids ) );
+				$where  .= " AND group_id {$group_operator} ( $id_list )";
+			}
 		}
 
 		/**

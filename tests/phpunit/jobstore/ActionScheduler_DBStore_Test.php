@@ -448,6 +448,28 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		$store->release_claim( $claim );
 	}
 
+	/**
+	 * @testdox Excluding groups that do not exist from a claim does not stop other actions being claimed.
+	 */
+	public function test_claim_actions_when_excluded_groups_do_not_exist() {
+		$store      = new ActionScheduler_DBStore();
+		$schedule   = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '-1 hour' ) );
+		$action_ids = array(
+			$store->save_action( new ActionScheduler_Action( ActionScheduler_Callbacks::HOOK_WITH_CALLBACK, array(), $schedule, 'foo' ) ),
+			$store->save_action( new ActionScheduler_Action( ActionScheduler_Callbacks::HOOK_WITH_CALLBACK, array(), $schedule ) ),
+		);
+
+		$store->set_claim_filter( 'exclude-groups', array( 'does-not-exist' ) );
+		$claim = $store->stake_claim();
+		$this->assertEquals( $action_ids, $claim->get_actions(), 'Excluding a group that does not exist leaves every action to be claimed.' );
+		$store->release_claim( $claim );
+
+		$store->set_claim_filter( 'exclude-groups', array( 'foo', 'does-not-exist' ) );
+		$claim = $store->stake_claim();
+		$this->assertEquals( array( $action_ids[1] ), $claim->get_actions(), 'Groups that do exist are still excluded alongside those that do not.' );
+		$store->release_claim( $claim );
+	}
+
 	public function test_claim_actions_by_hook_and_group() {
 		$created_actions_by_hook = array();
 		$created_actions         = array();

@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Fix - Stop `wp action-scheduler run --exclude-groups` from failing, without running any actions, when none of the excluded groups exist yet.
 * Fix - Make `wp action-scheduler source` show relative paths on Windows, instead of full paths.
 * Fix - Stop reporting an action as failed when its callback succeeds but the action is deleted while it runs, for instance by the callback itself.
 * Fix - Prevent a fatal error when a recurring action is deleted while its callback is running.

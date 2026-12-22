@@ -20,6 +20,50 @@ class Runner_Test extends ActionScheduler_UnitTestCase {
 		}
 	}
 
+	/**
+	 * A dry run must reach the end even though it leaves every source action in place.
+	 */
+	public function test_dry_run_visits_each_action_once() {
+		$source      = new PostStore();
+		$destination = new ActionScheduler_DBStore();
+		$config      = new Config();
+		$config->set_source_store( $source );
+		$config->set_source_logger( new CommentLogger() );
+		$config->set_destination_store( $destination );
+		$config->set_destination_logger( new ActionScheduler_DBLogger() );
+		$config->set_dry_run( true );
+
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 hour ago' ) );
+		$hook     = ActionScheduler_Callbacks::HOOK_WITH_CALLBACK;
+		$ids      = array(
+			$source->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) ),
+			$source->save_action( new ActionScheduler_FinishedAction( $hook, array(), $schedule ) ),
+			$source->save_action( new ActionScheduler_Action( $hook, array(), $schedule ) ),
+		);
+
+		$seen = array();
+		add_action(
+			'action_scheduler/migrate_action_dry_run',
+			static function ( $id ) use ( &$seen ) {
+				$seen[] = (int) $id;
+			}
+		);
+
+		$runner = new Runner( $config );
+		$this->assertSame( 2, $runner->run( 2 ) );
+		$this->assertSame( 1, $runner->run( 2 ) );
+		$this->assertSame( 0, $runner->run( 2 ) );
+		$this->assertSame( $ids, $seen );
+
+		// An unbounded query ignores the offset, so it must not run twice.
+		$runner = new Runner( $config );
+		$this->assertSame( 3, $runner->run( 0 ) );
+		$this->assertSame( 0, $runner->run( 0 ) );
+
+		$this->assertCount( 3, $source->query_actions( array( 'hook' => $hook ) ) );
+		$this->assertCount( 0, $destination->query_actions( array( 'hook' => $hook ) ) );
+	}
+
 	public function test_migrate_batches() {
 		$source_store       = new PostStore();
 		$destination_store  = new ActionScheduler_DBStore();

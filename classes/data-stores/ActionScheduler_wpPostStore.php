@@ -468,6 +468,9 @@ class ActionScheduler_wpPostStore extends ActionScheduler_Store {
 
 		if ( 'select' === $select_or_count ) {
 			switch ( $query['orderby'] ) {
+				case 'action_id':
+					$orderby = 'p.ID';
+					break;
 				case 'hook':
 					$orderby = 'p.post_title';
 					break;

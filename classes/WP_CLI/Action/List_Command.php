@@ -55,8 +55,11 @@ class List_Command extends \ActionScheduler_WPCLI_Command {
 		// Convert boolean strings without treating numeric claim IDs as booleans.
 		if ( isset( $query_args['claimed'] ) && is_string( $query_args['claimed'] ) ) {
 			$claimed = strtolower( $query_args['claimed'] );
-			if ( in_array( $claimed, array( 'true', 'false' ), true ) ) {
-				$query_args['claimed'] = 'true' === $claimed;
+
+			if ( 'true' === $claimed ) {
+				$query_args['claimed'] = true;
+			} elseif ( 'false' === $claimed ) {
+				$query_args['claimed'] = false;
 			}
 		}
 

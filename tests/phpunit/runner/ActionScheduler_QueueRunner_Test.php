@@ -965,6 +965,44 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * Test that the async request dispatcher takes out its lock in an admin request.
+	 */
+	public function test_async_dispatch_sets_lock_in_admin_request() {
+		$runner = ActionScheduler_Mocker::get_queue_runner();
+		set_current_screen( 'dashboard' );
+
+		$runner->maybe_dispatch_async_request();
+
+		$this->assertTrue( ActionScheduler::lock()->is_locked( 'async-request-runner' ) );
+	}
+
+	/**
+	 * Test that the async request dispatcher does nothing if the host plugin's files were deleted or moved earlier in the
+	 * request, for instance by an uninstall or an update.
+	 *
+	 * Runs in a separate process, as the lock class must not have been loaded yet.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_async_dispatch_is_skipped_when_plugin_files_are_gone() {
+		$runner = ActionScheduler_Mocker::get_queue_runner();
+		set_current_screen( 'dashboard' );
+		$this->assertFalse( class_exists( 'ActionScheduler_Lock', false ), 'The lock class should not be loaded yet.' );
+
+		// Point the autoloader at a directory that does not exist.
+		$plugin_file = new ReflectionProperty( ActionScheduler::class, 'plugin_file' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$plugin_file->setAccessible( true );
+		}
+		$plugin_file->setValue( null, '/deleted-plugin/action-scheduler.php' );
+
+		$runner->maybe_dispatch_async_request();
+
+		$this->assertFalse( class_exists( 'ActionScheduler_Lock', false ) );
+	}
+
+	/**
 	 * An action that schedules several new actions with its own hook while it is being executed (for instance, when
 	 * splitting work into batches) should be reported in a single log entry on that action, rather than one entry per
 	 * new action. Actions it schedules with other hooks should not be included.

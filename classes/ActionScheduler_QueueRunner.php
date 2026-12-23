@@ -142,9 +142,11 @@ class ActionScheduler_QueueRunner extends ActionScheduler_Abstract_QueueRunner {
 	 * should dispatch a request to process pending actions.
 	 */
 	public function maybe_dispatch_async_request() {
-		// Only start an async queue at most once every 60 seconds.
+		// Only start an async queue at most once every 60 seconds. The lock class is first loaded here, and cannot be if the
+		// plugin containing this copy of Action Scheduler was deleted or moved earlier in the request.
 		if (
 			is_admin()
+			&& class_exists( 'ActionScheduler_Lock' )
 			&& ! ActionScheduler::lock()->is_locked( 'async-request-runner' )
 			&& ActionScheduler::lock()->set( 'async-request-runner' )
 		) {

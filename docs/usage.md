@@ -126,7 +126,7 @@ Since Action Scheduler 4.2.0, initializing this way is recognized as an uninstal
 
 Only cancel your own actions here. Action Scheduler's tables belong to the site, not to your plugin, and another plugin bundling it may still be active.
 
-Note that WordPress only defines `WP_UNINSTALL_PLUGIN` for the `uninstall.php` file, and not for a callback registered with `register_uninstall_hook()` - it loads your main plugin file instead, which Action Scheduler cannot tell apart from a normal load. Prefer `uninstall.php`; if you do clean up from `register_uninstall_hook()`, unhook the dispatcher whenever your own code is what loaded Action Scheduler, regardless of its version.
+Note that WordPress only defines `WP_UNINSTALL_PLUGIN` for the `uninstall.php` file, and not for a callback registered with `register_uninstall_hook()` - it loads your main plugin file instead, which Action Scheduler cannot tell apart from a normal load. Prefer `uninstall.php`; if you do clean up from `register_uninstall_hook()`, unhook the dispatcher whenever your own code is what loaded Action Scheduler. Since Action Scheduler 4.3.0, the dispatcher does nothing if its files are gone by `'shutdown'`, so this is only needed to support earlier versions.
 
 ## Scheduling Recurring Actions on Activation and Ensuring They Remain Scheduled
 

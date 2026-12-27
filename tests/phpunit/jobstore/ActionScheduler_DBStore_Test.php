@@ -704,6 +704,37 @@ class ActionScheduler_DBStore_Test extends AbstractStoreTest {
 		$this->assertEquals( $ghi, $store->find_action( ActionScheduler_Callbacks::HOOK_WITH_CALLBACK, array( 'group' => 'ghi' ) ) );
 	}
 
+	/**
+	 * The slug '0' is a group filter, just like any other nonempty string.
+	 */
+	public function test_query_actions_by_group_with_zero_slug() {
+		$store    = new ActionScheduler_DBStore();
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( 'tomorrow' ) );
+		$hook     = ActionScheduler_Callbacks::HOOK_WITH_CALLBACK;
+		$zero     = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule, '0' ) );
+		$other    = $store->save_action( new ActionScheduler_Action( $hook, array(), $schedule, 'another-group' ) );
+
+		$hook_query = array( 'hook' => $hook );
+		$this->assertEqualSets( array( $zero, $other ), $store->query_actions( $hook_query + array( 'group' => '' ) ) );
+		$this->assertEquals( array( $other ), $store->query_actions( $hook_query + array( 'group' => 'another-group' ) ) );
+
+		$query = $hook_query + array( 'group' => '0' );
+		$this->assertEquals( array( $zero ), as_get_scheduled_actions( $query, 'ids' ) );
+		$this->assertEquals( 1, $store->query_actions( $query, 'count' ) );
+		$this->assertEquals( array( $zero ), $store->query_actions( $query + array( 'orderby' => 'group' ) ) );
+	}
+
+	/**
+	 * Loading an action preserves the group slug '0'.
+	 */
+	public function test_query_actions_hydrates_group_with_zero_slug() {
+		$store     = new ActionScheduler_DBStore();
+		$schedule  = new ActionScheduler_SimpleSchedule( as_get_datetime_object( 'tomorrow' ) );
+		$action_id = $store->save_action( new ActionScheduler_Action( ActionScheduler_Callbacks::HOOK_WITH_CALLBACK, array(), $schedule, '0' ) );
+
+		$this->assertSame( '0', $store->fetch_action( $action_id )->get_group() );
+	}
+
 	public function test_get_run_date() {
 		$time      = as_get_datetime_object( '-10 minutes' );
 		$schedule  = new ActionScheduler_IntervalSchedule( $time, HOUR_IN_SECONDS );

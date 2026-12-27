@@ -24,12 +24,24 @@ class ActionScheduler_WPCLI_Scheduler_command extends WP_CLI_Command {
 	 */
 	public function fix_schema( $args, $assoc_args ) {
 		$schema_classes = array( ActionScheduler_LoggerSchema::class, ActionScheduler_StoreSchema::class );
+		$failed         = false;
 
 		foreach ( $schema_classes as $classname ) {
 			if ( is_subclass_of( $classname, ActionScheduler_Abstract_Schema::class ) ) {
 				$obj = new $classname();
 				$obj->init();
-				$obj->register_tables( true );
+
+				if ( false === $obj->register_tables( true ) ) {
+					WP_CLI::warning(
+						sprintf(
+							/* translators: %s refers to the schema name. */
+							__( 'Could not complete the schema update for %s.', 'action-scheduler' ),
+							$classname
+						)
+					);
+					$failed = true;
+					continue;
+				}
 
 				WP_CLI::success(
 					sprintf(
@@ -39,6 +51,10 @@ class ActionScheduler_WPCLI_Scheduler_command extends WP_CLI_Command {
 					)
 				);
 			}
+		}
+
+		if ( $failed ) {
+			WP_CLI::halt( 1 );
 		}
 	}
 

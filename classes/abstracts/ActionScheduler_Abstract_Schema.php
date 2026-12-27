@@ -54,7 +54,7 @@ abstract class ActionScheduler_Abstract_Schema {
 	 *
 	 * @param bool $force_update Optional. Default false. Use true to always run the schema update.
 	 *
-	 * @return void
+	 * @return false|null False if verification of a forced update fails, null otherwise.
 	 */
 	public function register_tables( $force_update = false ) {
 		global $wpdb;
@@ -81,16 +81,21 @@ abstract class ActionScheduler_Abstract_Schema {
 
 			/*
 			 * An upgrade that failed (for instance, an ALTER TABLE that timed out) is left to be retried once the lock
-			 * expires. New installs are not verified, as nothing limits how often they would be retried. Nor are
-			 * schemas other than our own: in those, lines such as constraints would always be reported as missing
-			 * columns by dbDelta(), and the update would never be marked complete.
+			 * expires. Automatic installs are not verified, as nothing limits how often they would be retried.
+			 * A forced repair can report an incomplete update even when the version option was missing.
+			 * Schemas other than our own are not verified: lines such as constraints would always be reported as
+			 * missing columns by dbDelta(), and the update would never be marked complete.
 			 */
-			$verify = ! empty( $this->db_version ) && in_array( static::class, self::VERIFIED_SCHEMA_CLASSES, true );
+			$verify = ( $force_update || ! empty( $this->db_version ) ) && in_array( static::class, self::VERIFIED_SCHEMA_CLASSES, true );
 
-			if ( ! $verify || $this->tables_match_definitions() ) {
-				$this->mark_schema_update_complete();
+			if ( $verify && ! $this->tables_match_definitions() ) {
+				return $force_update ? false : null;
 			}
+
+			$this->mark_schema_update_complete();
 		}
+
+		return null;
 	}
 
 	/**

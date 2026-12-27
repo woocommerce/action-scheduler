@@ -653,7 +653,7 @@ AND args = %s
 			$this->validate_schedule( $schedule, $data->action_id );
 		}
 
-		$group = $data->group ? $data->group : '';
+		$group = $data->group ?? '';
 
 		return ActionScheduler::factory()->get_stored_action( $data->status, $data->hook, $args, $schedule, $group, $data->priority );
 	}
@@ -718,13 +718,15 @@ AND args = %s
 		$sql       .= " FROM {$wpdb->actionscheduler_actions} a";
 		$sql_params = array();
 
-		if ( ! empty( $query['group'] ) || 'group' === $query['orderby'] ) {
+		$filter_by_group = ! empty( $query['group'] ) || '0' === $query['group'];
+
+		if ( $filter_by_group || 'group' === $query['orderby'] ) {
 			$sql .= " LEFT JOIN {$wpdb->actionscheduler_groups} g ON g.group_id=a.group_id";
 		}
 
 		$sql .= ' WHERE 1=1';
 
-		if ( ! empty( $query['group'] ) ) {
+		if ( $filter_by_group ) {
 			$sql         .= ' AND g.slug=%s';
 			$sql_params[] = $query['group'];
 		}

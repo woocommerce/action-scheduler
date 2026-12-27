@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Fix - Make `wp action-scheduler fix-schema` exit with an error if required tables or columns are still missing after repair.
 * Fix - Stop `wp action-scheduler run --exclude-groups` from failing, without running any actions, when none of the excluded groups exist yet.
 * Fix - Make `wp action-scheduler source` show relative paths on Windows, instead of full paths.
 * Fix - Make `wp action-scheduler action list --claimed=true` return claimed actions, instead of unclaimed ones.

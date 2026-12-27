@@ -17,6 +17,94 @@ class ActionScheduler_WPCLI_Scheduler_Command_Test extends ActionScheduler_UnitT
 	}
 
 	/**
+	 * Report an incomplete schema as a command failure, then succeed after repair.
+	 */
+	public function test_fix_schema_reports_failed_update() {
+		global $wpdb;
+
+		$wp_cli = dirname( __DIR__, 3 ) . '/vendor/wp-cli/wp-cli/php';
+		require_once $wp_cli . '/class-wp-cli.php';
+		require_once $wp_cli . '/WP_CLI/ExitException.php';
+		require_once $wp_cli . '/WP_CLI/Runner.php';
+
+		$logger = new class() {
+			/** @var string[] Successful registration messages. */
+			public $successes = array();
+
+			/** @var string[] Warnings sent to the operator. */
+			public $warnings = array();
+
+			public function success( $message ) {
+				$this->successes[] = $message;
+			}
+
+			public function warning( $message ) {
+				$this->warnings[] = $message;
+			}
+		};
+
+		$previous_logger = WP_CLI::get_logger();
+		$runner          = WP_CLI::get_runner();
+		$runner_config   = new ReflectionProperty( $runner, 'config' );
+		$capture_exit    = new ReflectionProperty( 'WP_CLI', 'capture_exit' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$capture_exit->setAccessible( true );
+			$runner_config->setAccessible( true );
+		}
+		$previous_capture = $capture_exit->getValue();
+		$capture_exit->setValue( null, true );
+
+		$previous_config = $runner->config;
+		$runner_config->setValue( $runner, array( 'debug' => false ) + $previous_config );
+		WP_CLI::set_logger( $logger );
+
+		$fail_add_column = function ( $query ) {
+			return false !== strpos( $query, 'ADD COLUMN priority' ) ? 'SELECT * FROM as_test_table_that_does_not_exist' : $query;
+		};
+
+		$previous_version = get_option( 'schema-ActionScheduler_StoreSchema' );
+		$suppress_errors  = $wpdb->suppress_errors( true );
+		$command          = new ActionScheduler_WPCLI_Scheduler_command();
+
+		try {
+			$wpdb->query( "ALTER TABLE {$wpdb->actionscheduler_actions} DROP INDEX claim_id_status_priority_scheduled_date_gmt, DROP COLUMN priority" );
+			delete_option( 'schema-ActionScheduler_StoreSchema' );
+			add_filter( 'query', $fail_add_column );
+
+			$exit_status = 0;
+			$this->capture_error_log(
+				function () use ( $command, &$exit_status ) {
+					try {
+						$command->fix_schema( array(), array() );
+					} catch ( WP_CLI\ExitException $exception ) {
+						$exit_status = $exception->getCode();
+					}
+				}
+			);
+
+			$this->assertNull( $wpdb->get_var( "SHOW COLUMNS FROM {$wpdb->actionscheduler_actions} LIKE 'priority'" ) );
+			$this->assertSame( 1, $exit_status );
+			$this->assertSame( array( 'Registered schema for ActionScheduler_LoggerSchema' ), $logger->successes );
+			$this->assertSame( array( 'Could not complete the schema update for ActionScheduler_StoreSchema.' ), $logger->warnings );
+			$this->assertFalse( get_option( 'schema-ActionScheduler_StoreSchema' ) );
+
+			remove_filter( 'query', $fail_add_column );
+			$command->fix_schema( array(), array() );
+			$this->assertSame( 'Registered schema for ActionScheduler_StoreSchema', end( $logger->successes ) );
+			$this->assertSame( 'priority', $wpdb->get_var( "SHOW COLUMNS FROM {$wpdb->actionscheduler_actions} LIKE 'priority'" ) );
+		} finally {
+			remove_filter( 'query', $fail_add_column );
+			( new ActionScheduler_StoreSchema() )->register_tables( true );
+			update_option( 'schema-ActionScheduler_StoreSchema', $previous_version );
+			$wpdb->suppress_errors( $suppress_errors );
+			WP_CLI::set_logger( $previous_logger );
+			$runner_config->setValue( $runner, $previous_config );
+			$capture_exit->setValue( null, $previous_capture );
+			self::commit_transaction();
+		}
+	}
+
+	/**
 	 * @dataProvider comma_separated_string_provider
 	 *
 	 * @param string $input    Raw option value.

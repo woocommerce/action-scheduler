@@ -128,6 +128,25 @@ class ActionScheduler_HybridStore_Test extends ActionScheduler_UnitTestCase {
 	}
 
 
+	public function test_cleanup_respects_primary_store_retention() {
+		$store   = new ActionScheduler_HybridStore();
+		$source  = new PostStore();
+		$cleaner = new ActionScheduler_QueueCleaner( $store );
+		$old     = new ActionScheduler_Action( __FUNCTION__, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '45 days ago' ) ) );
+		$recent  = new ActionScheduler_Action( __FUNCTION__, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 day ago' ) ) );
+
+		$old_id    = $store->save_action( $old );
+		$recent_id = $store->save_action( $recent );
+		$legacy_id = $source->save_action( $old );
+		$store->cancel_action( $old_id );
+		$store->cancel_action( $recent_id );
+		$source->cancel_action( $legacy_id );
+
+		$this->assertEqualSets( array( $old_id ), $cleaner->delete_old_actions() );
+		$this->assertSame( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $recent_id ) );
+		$this->assertSame( ActionScheduler_Store::STATUS_CANCELED, $source->get_status( $legacy_id ) );
+	}
+
 	public function test_actions_are_migrated_on_claim() {
 		$source_store       = new PostStore();
 		$destination_store  = new ActionScheduler_DBStore();

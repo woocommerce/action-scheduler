@@ -233,11 +233,12 @@ class ActionScheduler_QueueCleaner {
 			$iteration_execution_budget = $iteration_batch_size + $iteration_unused_budget;
 			$actions_to_delete          = $this->store->query_actions(
 				array(
-					'status'           => $status,
-					'modified'         => $cutoff,
-					'modified_compare' => '<=',
-					'per_page'         => $iteration_execution_budget,
-					'orderby'          => 'none',
+					'status'                => $status,
+					'modified'              => $cutoff,
+					'modified_compare'      => '<=',
+					'modified_or_scheduled' => true,
+					'per_page'              => $iteration_execution_budget,
+					'orderby'               => 'none',
 				)
 			);
 			$deleted_actions[]          = $this->delete_actions( $actions_to_delete, $lifespan, $context );

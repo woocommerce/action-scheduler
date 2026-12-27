@@ -141,6 +141,134 @@ class ActionScheduler_QueueCleaner_Test extends ActionScheduler_UnitTestCase {
 		$this->assertEqualSets( $created_actions, $deleted_actions );
 	}
 
+	public function test_cleanup_respects_unattempted_canceled_action_schedule() {
+		$store   = new ActionScheduler_DBStore();
+		$cleaner = new ActionScheduler_QueueCleaner( $store );
+		$old     = $store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '45 days ago' ) ) ) );
+		$recent  = $store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), new ActionScheduler_SimpleSchedule( as_get_datetime_object( '1 day ago' ) ) ) );
+		$store->cancel_action( $old );
+		$store->cancel_action( $recent );
+
+		$this->assertEqualSets( array( $old ), $cleaner->delete_old_actions() );
+		$this->assertSame( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $recent ) );
+	}
+
+	public function test_cleanup_respects_unattempted_pending_action_schedule_and_batch_size() {
+		global $wpdb;
+
+		$store    = new ActionScheduler_DBStore();
+		$cleaner  = new ActionScheduler_QueueCleaner( $store );
+		$cutoff   = as_get_datetime_object( '2020-01-01 00:00:00' );
+		$schedule = new ActionScheduler_SimpleSchedule( $cutoff );
+		$zero     = ActionScheduler_StoreSchema::DEFAULT_DATE;
+		$fixtures = array(
+			array( '2020-01-01 00:00:00', $zero, true ),
+			array( '2019-12-31 23:59:59', null, true ),
+			array( '2020-01-01 00:00:01', $zero, false ),
+			array( '2020-01-01 00:00:01', null, false ),
+			array( $zero, $zero, false ),
+			array( null, null, false ),
+		);
+
+		$eligible = array();
+		$retained = array();
+		foreach ( $fixtures as list( $scheduled, $last_attempt, $should_delete ) ) {
+			$action_id = $store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule ) );
+			$updated   = $wpdb->update(
+				$wpdb->actionscheduler_actions,
+				array(
+					'scheduled_date_gmt' => $scheduled,
+					'last_attempt_gmt'   => $last_attempt,
+				),
+				array( 'action_id' => $action_id )
+			);
+			$this->assertNotFalse( $updated );
+			if ( $should_delete ) {
+				$eligible[] = $action_id;
+			} else {
+				$retained[] = $action_id;
+			}
+		}
+
+		$statuses = array( ActionScheduler_Store::STATUS_PENDING );
+		$first    = $cleaner->clean_actions( $statuses, $cutoff, 1, 'CLI' );
+		$second   = $cleaner->clean_actions( $statuses, $cutoff, 1, 'CLI' );
+
+		$this->assertCount( 1, $first );
+		$this->assertCount( 1, $second );
+		$this->assertEqualSets( $eligible, array_merge( $first, $second ) );
+		$this->assertSame( array(), $cleaner->clean_actions( $statuses, $cutoff, 1, 'CLI' ) );
+		foreach ( $retained as $action_id ) {
+			$this->assertSame( ActionScheduler_Store::STATUS_PENDING, $store->get_status( $action_id ) );
+		}
+	}
+
+	public function test_cleanup_prefers_last_attempt_to_scheduled_date() {
+		global $wpdb;
+
+		$store    = new ActionScheduler_DBStore();
+		$cleaner  = new ActionScheduler_QueueCleaner( $store );
+		$older    = '2020-01-01 00:00:00';
+		$newer    = '2020-01-02 00:00:00';
+		$statuses = array( ActionScheduler_Store::STATUS_COMPLETE, ActionScheduler_Store::STATUS_FAILED, ActionScheduler_Store::STATUS_RUNNING );
+		$eligible = array();
+		$retained = array();
+
+		$attempt_dates = array(
+			$older => $newer,
+			$newer => $older,
+		);
+		foreach ( $statuses as $status ) {
+			foreach ( $attempt_dates as $scheduled => $last_attempt ) {
+				$schedule  = new ActionScheduler_SimpleSchedule( as_get_datetime_object( $scheduled ) );
+				$action_id = $store->save_action( new ActionScheduler_Action( __FUNCTION__, array(), $schedule ) );
+				$this->assertSame(
+					1,
+					$wpdb->update(
+						$wpdb->actionscheduler_actions,
+						array(
+							'status'           => $status,
+							'last_attempt_gmt' => $last_attempt,
+						),
+						array( 'action_id' => $action_id )
+					)
+				);
+				if ( $older === $last_attempt ) {
+					$eligible[] = $action_id;
+				} else {
+					$retained[ $action_id ] = $status;
+				}
+			}
+		}
+
+		$this->assertEqualSets( $eligible, $cleaner->clean_actions( $statuses, as_get_datetime_object( $older ) ) );
+		foreach ( $retained as $action_id => $status ) {
+			$this->assertSame( $status, $store->get_status( $action_id ) );
+		}
+	}
+
+	public function test_cleanup_uses_post_store_modification_date() {
+		global $wpdb;
+
+		$store = new ActionScheduler_wpPostStore();
+		if ( ! taxonomy_exists( ActionScheduler_wpPostStore::GROUP_TAXONOMY ) ) {
+			$store->init();
+		}
+
+		$cleaner  = new ActionScheduler_QueueCleaner( $store );
+		$schedule = new ActionScheduler_SimpleSchedule( as_get_datetime_object( '2020-01-01 00:00:00' ) );
+		$action   = new ActionScheduler_Action( __FUNCTION__, array(), $schedule );
+		$old      = $store->save_action( $action );
+		$recent   = $store->save_action( $action );
+		$store->cancel_action( $old );
+		$store->cancel_action( $recent );
+
+		$cutoff = as_get_datetime_object( '2020-01-02 00:00:00' );
+		$this->assertSame( 1, $wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => $cutoff->format( 'Y-m-d H:i:s' ) ), array( 'ID' => $old ) ) );
+		$this->assertEqualSets( array( $old ), $cleaner->clean_actions( array( ActionScheduler_Store::STATUS_CANCELED ), $cutoff ) );
+		$this->assertSame( ActionScheduler_Store::STATUS_CANCELED, $store->get_status( $recent ) );
+	}
+
 	public function test_do_not_delete_recent_actions() {
 		$store    = ActionScheduler::store();
 		$runner   = ActionScheduler_Mocker::get_queue_runner( $store );

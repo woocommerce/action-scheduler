@@ -4,6 +4,42 @@
  * Tests for the Action Scheduler admin list table.
  */
 class ActionScheduler_ListTable_Test extends ActionScheduler_UnitTestCase {
+	public function test_bulk_actions_skip_and_log_actions_without_a_handler() {
+		$list_table = new class() extends ActionScheduler_ListTable {
+			/** @var array Bulk action labels, including invalid handlers. */
+			protected $bulk_actions = array(
+				'delete'  => 'Delete',
+				'missing' => 'Missing handler',
+				'hidden'  => 'Inaccessible handler',
+				'RETRY'   => 'Retry',
+			);
+
+			public function __construct() {}
+
+			public function get_actions_for_test() {
+				return $this->get_bulk_actions();
+			}
+
+			private function bulk_hidden() {}
+
+			protected function bulk_retry() {}
+		};
+
+		$error_log = $this->capture_error_log(
+			function () use ( $list_table ) {
+				$this->assertSame(
+					array(
+						'delete' => 'Delete',
+						'RETRY'  => 'Retry',
+					),
+					$list_table->get_actions_for_test()
+				);
+			}
+		);
+
+		$this->assertStringContainsString( 'The bulk action missing does not have a callable handler.', $error_log );
+		$this->assertStringContainsString( 'The bulk action hidden does not have a callable handler.', $error_log );
+	}
 
 	public function test_column_hook_displays_escaped_hook_and_action_id() {
 		$reflection = new ReflectionClass( ActionScheduler_ListTable::class );

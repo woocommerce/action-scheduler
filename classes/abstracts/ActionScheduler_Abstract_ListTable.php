@@ -120,9 +120,8 @@ abstract class ActionScheduler_Abstract_ListTable extends WP_List_Table {
 
 	/**
 	 * Enables bulk actions. It must be an array where the key is the action name
-	 * and the value is the label (which is translated automatically). It is important
-	 * to notice that it will check that the method exists (`bulk_$name`) and will throw
-	 * an exception if it does not exists.
+	 * and the value is the label (which is translated automatically). Actions without
+	 * an accessible handler method (`bulk_$name`) are logged and omitted from the menu.
 	 *
 	 * This class will automatically check if the current request has a bulk action, will do the
 	 * validations and afterwards will execute the bulk method, with two arguments. The first argument
@@ -148,26 +147,35 @@ abstract class ActionScheduler_Abstract_ListTable extends WP_List_Table {
 	}
 
 	/**
-	 * Reads `$this->bulk_actions` and returns an array that WP_List_Table understands. It
-	 * also validates that the bulk method handler exists. It throws an exception because
-	 * this is a library meant for developers and missing a bulk method is a development-time error.
+	 * Returns the bulk actions with accessible handlers in the format WP_List_Table expects.
 	 *
 	 * @return array
-	 *
-	 * @throws RuntimeException Throws RuntimeException when the bulk action does not have a callback method.
 	 */
 	protected function get_bulk_actions() {
 		$actions = array();
 
 		foreach ( $this->bulk_actions as $action => $label ) {
-			if ( ! is_callable( array( $this, 'bulk_' . $action ) ) ) {
-				throw new RuntimeException( "The bulk action $action does not have a callback method" );
+			if ( ! $this->has_bulk_action_handler( 'bulk_' . $action ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+				error_log( sprintf( 'The bulk action %s does not have a callable handler.', $action ) );
+				continue;
 			}
 
 			$actions[ $action ] = $label;
 		}
 
 		return $actions;
+	}
+
+	/**
+	 * Checks whether a handler method is accessible from this class.
+	 *
+	 * @param string $method Bulk action handler method name.
+	 * @return bool
+	 */
+	private function has_bulk_action_handler( $method ) {
+		// WP_List_Table::__call() makes is_callable() accept missing and inaccessible methods.
+		return in_array( strtolower( $method ), array_map( 'strtolower', get_class_methods( $this ) ), true );
 	}
 
 	/**
@@ -186,7 +194,7 @@ abstract class ActionScheduler_Abstract_ListTable extends WP_List_Table {
 		check_admin_referer( 'bulk-' . $this->_args['plural'] );
 
 		$method = 'bulk_' . $action;
-		if ( array_key_exists( $action, $this->bulk_actions ) && is_callable( array( $this, $method ) ) && ! empty( $_GET['ID'] ) && is_array( $_GET['ID'] ) ) {
+		if ( array_key_exists( $action, $this->bulk_actions ) && $this->has_bulk_action_handler( $method ) && ! empty( $_GET['ID'] ) && is_array( $_GET['ID'] ) ) {
 			$ids_sql = '(' . implode( ',', array_fill( 0, count( $_GET['ID'] ), '%s' ) ) . ')';
 			$id      = array_map( 'absint', $_GET['ID'] );
 			$this->$method( $id, $wpdb->prepare( $ids_sql, $id ) ); //phpcs:ignore WordPress.DB.PreparedSQL

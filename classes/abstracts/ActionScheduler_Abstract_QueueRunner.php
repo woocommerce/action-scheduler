@@ -364,14 +364,14 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 		 */
 		$consistent_failure_threshold = (int) apply_filters( 'action_scheduler_recurring_action_failure_threshold', 5 );
 
-		// This query should find the earliest *failing* action (for the hook we are interested in) within our threshold.
+		// Starting from the most recent, find the failed action (for the hook we are interested in) that meets the threshold.
 		$query_args = array(
-			'hook'         => $action->get_hook(),
-			'status'       => ActionScheduler_Store::STATUS_FAILED,
-			'date'         => date_create( 'now', timezone_open( 'UTC' ) )->format( 'Y-m-d H:i:s' ),
-			'date_compare' => '<',
-			'per_page'     => 1,
-			'offset'       => $consistent_failure_threshold - 1,
+			'hook'     => $action->get_hook(),
+			'status'   => ActionScheduler_Store::STATUS_FAILED,
+			'orderby'  => 'date',
+			'order'    => 'DESC',
+			'per_page' => 1,
+			'offset'   => $consistent_failure_threshold - 1,
 		);
 
 		$first_failing_action_id = $this->store->query_actions( $query_args );
@@ -381,8 +381,10 @@ abstract class ActionScheduler_Abstract_QueueRunner extends ActionScheduler_Abst
 			return false;
 		}
 
-		// Now let's fetch the first action (having the same hook) of *any status* within the same window.
-		unset( $query_args['status'] );
+		// Now let's find the action in the same position among those that ran, whether they completed or failed. It can only
+		// be the same action if every action before it failed too.
+		$query_args['status'] = array( ActionScheduler_Store::STATUS_COMPLETE, ActionScheduler_Store::STATUS_FAILED );
+
 		$first_action_id_with_the_same_hook = $this->store->query_actions( $query_args );
 
 		/**

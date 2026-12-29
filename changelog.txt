@@ -4,6 +4,7 @@
 * Fix - Stop `wp action-scheduler run --exclude-groups` from failing, without running any actions, when none of the excluded groups exist yet.
 * Fix - Make `wp action-scheduler source` show relative paths on Windows, instead of full paths.
 * Fix - Make `wp action-scheduler action list --claimed=true` return claimed actions, instead of unclaimed ones.
+* Fix - Count steps in the month and day of month of a cron expression from 1, as cron does. `0 0 1 */3 *` now runs in January, April, July and October, instead of March, June, September and December.
 * Fix - Stop reporting an action as failed when its callback succeeds but the action is deleted while it runs, for instance by the callback itself.
 * Fix - Prevent a fatal error when a recurring action is deleted while its callback is running.
 * Enhancement - Collapse long action arguments on the Scheduled Actions screen behind an expandable summary, so that a single action with large arguments no longer stretches its row far down the page.

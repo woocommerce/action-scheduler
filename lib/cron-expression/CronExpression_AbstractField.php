@@ -8,6 +8,11 @@
 abstract class CronExpression_AbstractField implements CronExpression_FieldInterface
 {
     /**
+     * Lowest value of the field, which is where steps (an asterisk, a slash and a number) start counting.
+     */
+    const RANGE_START = 0;
+
+    /**
      * Check to see if a field is satisfied by a value
      *
      * @param string $dateValue Date value to check
@@ -78,7 +83,9 @@ abstract class CronExpression_AbstractField implements CronExpression_FieldInter
         $parts = array_map('trim', explode('/', $value, 2));
         $stepSize = isset($parts[1]) ? $parts[1] : 0;
         if ($parts[0] == '*' || $parts[0] === '0') {
-            return (int) $dateValue % $stepSize == 0;
+            $start = $parts[0] == '*' ? static::RANGE_START : 0;
+
+            return ((int) $dateValue - $start) % $stepSize == 0;
         }
 
         $range = explode('-', $parts[0], 2);

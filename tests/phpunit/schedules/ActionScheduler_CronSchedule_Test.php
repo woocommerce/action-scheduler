@@ -72,4 +72,39 @@ class ActionScheduler_CronSchedule_Test extends ActionScheduler_UnitTestCase {
 		$this->assertEquals( as_get_datetime_object( '2014-01-20 14:30:00' ), $schedule->get_date() );
 		$this->assertEquals( as_get_datetime_object( '2014-05-19 14:30:00' ), $schedule->get_next( as_get_datetime_object( '2014-05-01' ) ) );
 	}
+
+	/**
+	 * Steps count from the first value of a field. That is 1 for months and days of the month, and 0 for the others.
+	 *
+	 * @dataProvider provide_cron_steps
+	 *
+	 * @param string   $expression Cron expression.
+	 * @param string[] $expected   The first dates after 2026-01-01 00:00:00.
+	 */
+	public function test_cron_steps( $expression, $expected ) {
+		$cron   = CronExpression::factory( $expression );
+		$date   = as_get_datetime_object( '2026-01-01' );
+		$actual = array();
+
+		foreach ( $expected as $unused ) {
+			$date     = $cron->getNextRunDate( $date );
+			$actual[] = $date->format( 'Y-m-d H:i' );
+		}
+
+		$this->assertSame( $expected, $actual );
+	}
+
+	/**
+	 * Data provider for test_cron_steps().
+	 *
+	 * @return array<string, array{string, string[]}>
+	 */
+	public function provide_cron_steps() {
+		return array(
+			'every third month'    => array( '0 0 1 */3 *', array( '2026-04-01 00:00', '2026-07-01 00:00', '2026-10-01 00:00', '2027-01-01 00:00' ) ),
+			'every tenth day'      => array( '0 0 */10 * *', array( '2026-01-11 00:00', '2026-01-21 00:00', '2026-01-31 00:00', '2026-02-01 00:00' ) ),
+			'every sixth hour'     => array( '0 */6 * * *', array( '2026-01-01 06:00', '2026-01-01 12:00', '2026-01-01 18:00', '2026-01-02 00:00' ) ),
+			'every second weekday' => array( '0 0 * * */2', array( '2026-01-03 00:00', '2026-01-04 00:00', '2026-01-06 00:00', '2026-01-08 00:00' ) ),
+		);
+	}
 }

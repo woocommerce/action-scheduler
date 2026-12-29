@@ -20,6 +20,8 @@
  */
 class CronExpression_DayOfMonthField extends CronExpression_AbstractField
 {
+    const RANGE_START = 1;
+
     /**
      * Get the nearest day of the week for a given day in a month
      *

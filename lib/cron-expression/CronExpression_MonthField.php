@@ -7,6 +7,8 @@
  */
 class CronExpression_MonthField extends CronExpression_AbstractField
 {
+    const RANGE_START = 1;
+
     /**
      * {@inheritdoc}
      */

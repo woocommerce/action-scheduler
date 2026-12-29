@@ -361,6 +361,67 @@ class ActionScheduler_QueueRunner_Test extends ActionScheduler_UnitTestCase {
 	}
 
 	/**
+	 * Only the most recent runs count towards consistent failure. Older ones, whether they failed or completed, do not.
+	 *
+	 * @dataProvider provide_earlier_runs_of_a_failing_recurring_action
+	 *
+	 * @param string[] $earlier_runs   Outcomes of the earlier runs, oldest first.
+	 * @param int      $expected_count Expected number of pending actions after a further run fails.
+	 *
+	 * @return void
+	 */
+	public function test_consistent_failure_is_determined_by_the_most_recent_actions( $earlier_runs, $expected_count ) {
+		$store = ActionScheduler_Store::instance();
+		$hook  = 'as_test_recent_failures_' . md5( wp_rand() );
+		$fail  = function () {
+			throw new Exception( 'Simulated failure of a recurring action.' );
+		};
+
+		foreach ( $earlier_runs as $i => $outcome ) {
+			$date      = as_get_datetime_object( 24 - $i . ' hours ago' );
+			$action_id = as_schedule_recurring_action( $date->getTimestamp(), HOUR_IN_SECONDS, $hook );
+
+			if ( 'failed' === $outcome ) {
+				$store->mark_failure( $action_id );
+			} else {
+				$store->mark_complete( $action_id );
+			}
+		}
+
+		$action_id = as_schedule_recurring_action( as_get_datetime_object( '1 hour ago' )->getTimestamp(), HOUR_IN_SECONDS, $hook );
+
+		add_action( $hook, $fail );
+		ActionScheduler_Mocker::get_queue_runner( $store )->process_action( $action_id );
+		remove_action( $hook, $fail );
+
+		$pending_actions = $store->query_actions(
+			array(
+				'hook'   => $hook,
+				'status' => ActionScheduler_Store::STATUS_PENDING,
+			)
+		);
+
+		$this->assertSame( ActionScheduler_Store::STATUS_FAILED, $store->get_status( $action_id ) );
+		$this->assertCount( $expected_count, $pending_actions );
+	}
+
+	/**
+	 * Data provider for test_consistent_failure_is_determined_by_the_most_recent_actions().
+	 *
+	 * @return array<string, array{string[], int}>
+	 */
+	public function provide_earlier_runs_of_a_failing_recurring_action() {
+		$failed   = array_fill( 0, 5, 'failed' );
+		$complete = array_fill( 0, 5, 'complete' );
+
+		return array(
+			'recovered after old failures'     => array( array_merge( $failed, $complete ), 1 ),
+			'failing since it last completed'  => array( array_merge( $complete, $failed ), 0 ),
+			'completed within the last 5 runs' => array( array( 'failed', 'failed', 'failed', 'complete', 'failed', 'failed', 'failed' ), 1 ),
+		);
+	}
+
+	/**
 	 * If a corrupted action entry is being processed, it'll be canceled and its logs truncated leaving only a single log
 	 * explaining the corrupted state. Cancelling should enable the recurring actions being re-created.
 	 *

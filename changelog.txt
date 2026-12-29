@@ -1,6 +1,7 @@
 *** Changelog ***
 
 = 4.3.0 - xxxx-xx-xx =
+* Fix - Look at the most recent runs of a recurring action, instead of the oldest ones, when deciding whether it is consistently failing. A single failure no longer stops an action that had failed repeatedly in the past, and an action that starts failing after running successfully is now stopped.
 * Fix - Stop `wp action-scheduler run --exclude-groups` from failing, without running any actions, when none of the excluded groups exist yet.
 * Fix - Make `wp action-scheduler source` show relative paths on Windows, instead of full paths.
 * Fix - Make `wp action-scheduler action list --claimed=true` return claimed actions, instead of unclaimed ones.
